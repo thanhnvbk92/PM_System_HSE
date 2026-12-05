@@ -142,6 +142,38 @@ const adminOnly = (req, res, next) => {
 
 const adminAuth = [authMiddleware, adminOnly]; // Tương thích với các route cũ
 
+// Lỗi SQL/hệ thống: ghi log, trả thông báo chung để không lộ cấu trúc DB.
+// Lỗi nghiệp vụ (throw new Error('...') trong code) giữ nguyên thông báo cho người dùng.
+const sendError = (res, e, status = 500) => {
+    if (e.sqlState || String(e.code || '').startsWith('ER_')) {
+        console.error('[DB]', e.code, e.message);
+        if (e.code === 'ER_DUP_ENTRY') return res.status(409).json({ error: 'Dữ liệu bị trùng (mã hoặc tên đã tồn tại)' });
+        if (e.code === 'ER_ROW_IS_REFERENCED_2') return res.status(409).json({ error: 'Không thể xóa vì dữ liệu đang được sử dụng ở nơi khác' });
+        return res.status(500).json({ error: 'Lỗi hệ thống, vui lòng thử lại hoặc báo quản trị viên' });
+    }
+    res.status(status).json({ error: e.message });
+};
+
+// Chống dò mật khẩu: sau 5 lần sai liên tiếp (cùng IP + username) khóa đăng nhập 15 phút.
+// shortcut: lưu trong RAM của 1 process - restart server là reset; đủ cho 1 server nội bộ.
+const LOGIN_MAX_FAILS = 5;
+const LOGIN_LOCK_MS = 15 * 60 * 1000;
+const loginFails = new Map(); // key -> { count, until }
+const loginKey = (req, username) => `${req.ip}|${String(username || '').toLowerCase()}`;
+const recordLoginFail = (key) => {
+    const now = Date.now();
+    if (loginFails.size > 10000) {
+        for (const [k, v] of loginFails) if (v.until < now) loginFails.delete(k);
+    }
+    const entry = loginFails.get(key) || { count: 0, until: 0 };
+    entry.count += 1;
+    if (entry.count >= LOGIN_MAX_FAILS) {
+        entry.until = now + LOGIN_LOCK_MS;
+        entry.count = 0;
+    }
+    loginFails.set(key, entry);
+};
+
 // --- API AUTH ---
 app.post('/api/auth/register', async (req, res) => {
     const { username, password, full_name, employee_id, position, department } = req.body;
@@ -153,22 +185,30 @@ app.post('/api/auth/register', async (req, res) => {
         );
         res.json({ message: 'Đăng ký thành công, vui lòng chờ Admin phê duyệt.' });
     } catch (e) {
-        res.status(500).json({ error: e.message });
+        sendError(res, e);
     }
 });
 
 app.post('/api/auth/login', async (req, res) => {
     const { username, password } = req.body;
     console.log(`[AUTH] Thử đăng nhập: ${username}`);
+    const key = loginKey(req, username);
+    const lockedUntil = loginFails.get(key)?.until || 0;
+    if (lockedUntil > Date.now()) {
+        const minutes = Math.ceil((lockedUntil - Date.now()) / 60000);
+        return res.status(429).json({ error: `Sai mật khẩu quá nhiều lần. Vui lòng thử lại sau ${minutes} phút.` });
+    }
     try {
         const [users] = await pool.query('SELECT * FROM users WHERE username = ?', [username]);
         const user = users[0];
         // Cùng một thông báo cho "không có user" và "sai mật khẩu" để không lộ username nào tồn tại
         const validPass = user ? await bcrypt.compare(password || '', user.password) : false;
         if (!validPass) {
+            recordLoginFail(key);
             console.log(`[AUTH] Thất bại: sai tài khoản hoặc mật khẩu (${username})`);
             return res.status(401).json({ error: 'Sai tài khoản hoặc mật khẩu' });
         }
+        loginFails.delete(key);
 
         if (user.status !== 'approved') {
             console.log(`[AUTH] Thất bại: Tài khoản chưa được duyệt`);
@@ -179,7 +219,7 @@ app.post('/api/auth/login', async (req, res) => {
         res.json({ token, user: { id: user.id, username: user.username, role: user.role, full_name: user.full_name, employee_id: user.employee_id, position: user.position, department: user.department } });
     } catch (e) {
         console.error(`[AUTH] Lỗi hệ thống:`, e.message);
-        res.status(500).json({ error: e.message });
+        sendError(res, e);
     }
 });
 
@@ -190,14 +230,14 @@ app.get('/api/admin/users', adminAuth, async (req, res) => {
     try {
         const [users] = await pool.query('SELECT id, username, full_name, role, status, created_at FROM users');
         res.json(users);
-    } catch (e) { res.status(500).json({ error: e.message }); }
+    } catch (e) { sendError(res, e); }
 });
 
 app.put('/api/admin/users/:id/approve', adminAuth, async (req, res) => {
     try {
         await pool.query('UPDATE users SET status = "approved" WHERE id = ?', [req.params.id]);
         res.json({ message: 'Người dùng đã được phê duyệt' });
-    } catch (e) { res.status(500).json({ error: e.message }); }
+    } catch (e) { sendError(res, e); }
 });
 
 app.put('/api/admin/users/:id/role', adminAuth, async (req, res) => {
@@ -205,14 +245,14 @@ app.put('/api/admin/users/:id/role', adminAuth, async (req, res) => {
     try {
         await pool.query('UPDATE users SET role = ? WHERE id = ?', [role, req.params.id]);
         res.json({ message: 'Cập nhật vai trò thành công' });
-    } catch (e) { res.status(500).json({ error: e.message }); }
+    } catch (e) { sendError(res, e); }
 });
 
 app.delete('/api/admin/users/:id', adminAuth, async (req, res) => {
     try {
         await pool.query('DELETE FROM users WHERE id = ?', [req.params.id]);
         res.json({ message: 'Xóa người dùng thành công' });
-    } catch (e) { res.status(500).json({ error: e.message }); }
+    } catch (e) { sendError(res, e); }
 });
 
 app.get('/api/auth/me', authMiddleware, (req, res) => {
@@ -233,7 +273,7 @@ app.post('/api/auth/change-password', authMiddleware, async (req, res) => {
         await pool.query('UPDATE users SET password = ? WHERE id = ?', [hashedNewPassword, userId]);
         res.json({ message: 'Mật khẩu đã được thay đổi thành công' });
     } catch (e) {
-        res.status(500).json({ error: e.message });
+        sendError(res, e);
     }
 });
 
@@ -246,7 +286,7 @@ app.post('/api/upload', authMiddleware, upload.single('image'), async (req, res)
         res.json({ url: await saveImage(req.file.buffer) });
     } catch (e) {
         console.error('Upload Error:', e);
-        res.status(500).json({ error: e.message });
+        sendError(res, e);
     }
 });
 
@@ -257,7 +297,7 @@ app.get('/api/contacts', authMiddleware, async (req, res) => {
     try {
         const [rows] = await pool.query('SELECT * FROM contacts ORDER BY name ASC');
         res.json(rows);
-    } catch (e) { res.status(500).json({ error: e.message }); }
+    } catch (e) { sendError(res, e); }
 });
 
 app.post('/api/contacts', authMiddleware, async (req, res) => {
@@ -279,7 +319,7 @@ app.post('/api/contacts', authMiddleware, async (req, res) => {
         res.json({ id: result.insertId, message: 'Contact added' });
     } catch (e) {
         console.error(`[CONTACTS] Lỗi:`, e.message);
-        res.status(500).json({ error: e.message });
+        sendError(res, e);
     }
 });
 
@@ -324,7 +364,7 @@ app.post('/api/locations/lines', adminAuth, async (req, res) => {
         res.json({ id: result.insertId, message: 'Line added' });
     } catch (e) {
         console.error(`[LINES] Lỗi thêm:`, e.message);
-        res.status(500).json({ error: e.message });
+        sendError(res, e);
     }
 });
 
@@ -333,14 +373,14 @@ app.put('/api/locations/lines/:id', adminAuth, async (req, res) => {
     try {
         await pool.query('UPDATE `lines` SET name = ? WHERE id = ?', [name, req.params.id]);
         res.json({ message: 'Line updated' });
-    } catch (e) { res.status(500).json({ error: e.message }); }
+    } catch (e) { sendError(res, e); }
 });
 
 app.delete('/api/locations/lines/:id', adminAuth, async (req, res) => {
     try {
         await pool.query('DELETE FROM `lines` WHERE id = ?', [req.params.id]);
         res.json({ message: 'Line deleted' });
-    } catch (e) { res.status(500).json({ error: e.message }); }
+    } catch (e) { sendError(res, e); }
 });
 
 // 3. CRUD cho Stations (Admin only)
@@ -353,7 +393,7 @@ app.post('/api/locations/stations', adminAuth, async (req, res) => {
         res.json({ id: result.insertId, message: 'Station added' });
     } catch (e) {
         console.error(`[STATIONS] Lỗi thêm:`, e.message);
-        res.status(500).json({ error: e.message });
+        sendError(res, e);
     }
 });
 
@@ -362,14 +402,14 @@ app.put('/api/locations/stations/:id', adminAuth, async (req, res) => {
     try {
         await pool.query('UPDATE stations SET name = ?, line_id = ? WHERE id = ?', [name, line_id, req.params.id]);
         res.json({ message: 'Station updated' });
-    } catch (e) { res.status(500).json({ error: e.message }); }
+    } catch (e) { sendError(res, e); }
 });
 
 app.delete('/api/locations/stations/:id', adminAuth, async (req, res) => {
     try {
         await pool.query('DELETE FROM stations WHERE id = ?', [req.params.id]);
         res.json({ message: 'Station deleted' });
-    } catch (e) { res.status(500).json({ error: e.message }); }
+    } catch (e) { sendError(res, e); }
 });
 
 // 4. CRUD cho Jigs (Admin only)
@@ -381,7 +421,7 @@ app.post('/api/locations/jigs', adminAuth, async (req, res) => {
         res.json({ id: result.insertId, message: 'Jig added' });
     } catch (e) {
         console.error(`[JIGS] Lỗi thêm:`, e.message);
-        res.status(500).json({ error: e.message });
+        sendError(res, e);
     }
 });
 
@@ -390,14 +430,14 @@ app.put('/api/locations/jigs/:id', adminAuth, async (req, res) => {
     try {
         await pool.query('UPDATE jigs SET name = ?, station_id = ?, ip_address = ?, gmes_name = ? WHERE id = ?', [name, station_id, ip_address || '', gmes_name || '', req.params.id]);
         res.json({ message: 'Jig updated' });
-    } catch (e) { res.status(500).json({ error: e.message }); }
+    } catch (e) { sendError(res, e); }
 });
 
 app.delete('/api/locations/jigs/:id', adminAuth, async (req, res) => {
     try {
         await pool.query('DELETE FROM jigs WHERE id = ?', [req.params.id]);
         res.json({ message: 'Jig deleted' });
-    } catch (e) { res.status(500).json({ error: e.message }); }
+    } catch (e) { sendError(res, e); }
 });
 
 // 4.5. Quản lý Danh mục (New)
@@ -405,7 +445,7 @@ app.get('/api/categories', async (req, res) => {
     try {
         const [rows] = await pool.query('SELECT * FROM categories ORDER BY name ASC');
         res.json(rows);
-    } catch (e) { res.status(500).json({ error: e.message }); }
+    } catch (e) { sendError(res, e); }
 });
 
 app.post('/api/categories', adminAuth, async (req, res) => {
@@ -413,7 +453,7 @@ app.post('/api/categories', adminAuth, async (req, res) => {
     try {
         const [result] = await pool.query('INSERT INTO categories (name, description) VALUES (?, ?)', [name, description]);
         res.json({ id: result.insertId, name });
-    } catch (e) { res.status(500).json({ error: e.message }); }
+    } catch (e) { sendError(res, e); }
 });
 
 app.put('/api/categories/:id', adminAuth, async (req, res) => {
@@ -421,14 +461,14 @@ app.put('/api/categories/:id', adminAuth, async (req, res) => {
     try {
         await pool.query('UPDATE categories SET name = ?, description = ? WHERE id = ?', [name, description, req.params.id]);
         res.json({ message: 'Category updated' });
-    } catch (e) { res.status(500).json({ error: e.message }); }
+    } catch (e) { sendError(res, e); }
 });
 
 app.delete('/api/categories/:id', adminAuth, async (req, res) => {
     try {
         await pool.query('DELETE FROM categories WHERE id = ?', [req.params.id]);
         res.json({ message: 'Category deleted' });
-    } catch (e) { res.status(500).json({ error: e.message }); }
+    } catch (e) { sendError(res, e); }
 });
 
 // 5. Quản lý Thiết bị
@@ -478,7 +518,7 @@ app.post('/api/equipment', async (req, res) => {
             [code, name, part_no, serial_no, asset_type, category || '', category_id || null, owner_company || '', status || 'OK', 1, final_jig_id, is_calibrated || false, final_expiry, final_last_cal, image_url || '', is_bulk || false, current_quantity || 1.0, unit || 'ea', min_stock || 0.0]
         );
         res.json({ id: result.insertId, code: code });
-    } catch (e) { res.status(500).json({ error: e.message }); }
+    } catch (e) { sendError(res, e); }
 });
 
 app.put('/api/equipment/:id', async (req, res) => {
@@ -494,7 +534,7 @@ app.put('/api/equipment/:id', async (req, res) => {
             [code, name, part_no, serial_no, asset_type, category, category_id || null, owner_company, status, final_jig_id, is_calibrated || false, final_expiry, final_last_cal, image_url, is_bulk, current_quantity, unit, min_stock, req.params.id]
         );
         res.json({ message: 'Equipment updated' });
-    } catch (e) { res.status(500).json({ error: e.message }); }
+    } catch (e) { sendError(res, e); }
 });
 
 // 5.1 Quản lý Spare Parts (Mới)
@@ -507,7 +547,7 @@ app.get('/api/spare-parts', async (req, res) => {
             ORDER BY sp.created_at DESC
         `);
         res.json(rows);
-    } catch (e) { res.status(500).json({ error: e.message }); }
+    } catch (e) { sendError(res, e); }
 });
 
 app.post('/api/spare-parts', async (req, res) => {
@@ -524,7 +564,7 @@ app.post('/api/spare-parts', async (req, res) => {
             [code, name, part_no, specification || '', category_id || null, unit || 'ea', parseFloat(current_quantity) || 0, parseFloat(min_stock) || 0, owner_company || 'HSE', image_url || '', status || 'OK']
         );
         res.json({ id: result.insertId, code: code });
-    } catch (e) { res.status(500).json({ error: e.message }); }
+    } catch (e) { sendError(res, e); }
 });
 
 app.put('/api/spare-parts/:id', async (req, res) => {
@@ -535,14 +575,14 @@ app.put('/api/spare-parts/:id', async (req, res) => {
             [code, name, part_no, specification, category_id || null, unit, current_quantity, min_stock, owner_company, image_url, status, req.params.id]
         );
         res.json({ message: 'Spare Part updated' });
-    } catch (e) { res.status(500).json({ error: e.message }); }
+    } catch (e) { sendError(res, e); }
 });
 
 app.delete('/api/spare-parts/:id', adminAuth, async (req, res) => {
     try {
         await pool.query('DELETE FROM spare_parts WHERE id = ?', [req.params.id]);
         res.json({ message: 'Spare Part deleted' });
-    } catch (e) { res.status(500).json({ error: e.message }); }
+    } catch (e) { sendError(res, e); }
 });
 
 app.get('/api/calibrations/history/all', authMiddleware, async (req, res) => {
@@ -554,7 +594,7 @@ app.get('/api/calibrations/history/all', authMiddleware, async (req, res) => {
             ORDER BY c.calibration_date DESC
         `);
         res.json(rows);
-    } catch (e) { res.status(500).json({ error: e.message }); }
+    } catch (e) { sendError(res, e); }
 });
 
 app.get('/api/calibrations/in-progress', async (req, res) => {
@@ -595,14 +635,14 @@ app.get('/api/calibrations/in-progress', async (req, res) => {
             ORDER BY t.transaction_date DESC
         `);
         res.json(rows);
-    } catch (e) { res.status(500).json({ error: e.message }); }
+    } catch (e) { sendError(res, e); }
 });
 
 app.get('/api/calibrations/:equipmentId', async (req, res) => {
     try {
         const [rows] = await pool.query('SELECT * FROM calibrations WHERE equipment_id = ? ORDER BY calibration_date DESC', [req.params.equipmentId]);
         res.json(rows);
-    } catch (e) { res.status(500).json({ error: e.message }); }
+    } catch (e) { sendError(res, e); }
 });
 
 app.post('/api/calibrations', async (req, res) => {
@@ -619,7 +659,7 @@ app.post('/api/calibrations', async (req, res) => {
             [calibration_date, next_due_date, result === 'Passed' ? 'OK' : 'NG', equipment_id]
         );
         res.json({ message: 'Lưu lịch sử hiệu chuẩn thành công' });
-    } catch (e) { res.status(500).json({ error: e.message }); }
+    } catch (e) { sendError(res, e); }
 });
 
 app.post('/api/calibrations/bulk', async (req, res) => {
@@ -648,17 +688,28 @@ app.post('/api/calibrations/bulk', async (req, res) => {
         res.json({ message: `Đã cập nhật thành công ${equipment_ids.length} thiết bị` });
     } catch (e) {
         await connection.rollback();
-        res.status(500).json({ error: e.message });
+        sendError(res, e);
     } finally {
         connection.release();
     }
 });
 
 app.delete('/api/equipment/:id', adminOnly, async (req, res) => {
+    const id = req.params.id;
     try {
-        await pool.query('DELETE FROM equipment WHERE id = ?', [req.params.id]);
+        // DB xóa dây chuyền (ON DELETE CASCADE) lịch sử theo thiết bị, nên chặn xóa khi đã có lịch sử
+        const [[used]] = await pool.query(
+            `SELECT (SELECT COUNT(*) FROM transactions WHERE equipment_id = ?)
+                  + (SELECT COUNT(*) FROM calibrations WHERE equipment_id = ?)
+                  + (SELECT COUNT(*) FROM maintenance_logs WHERE equipment_id = ?) AS n`,
+            [id, id, id]
+        );
+        if (used.n > 0) {
+            return res.status(409).json({ error: `Thiết bị đã có ${used.n} lịch sử (giao dịch/hiệu chuẩn/bảo trì) nên không thể xóa. Hãy đổi trạng thái thay vì xóa.` });
+        }
+        await pool.query('DELETE FROM equipment WHERE id = ?', [id]);
         res.json({ message: 'Equipment deleted' });
-    } catch (e) { res.status(500).json({ error: e.message }); }
+    } catch (e) { sendError(res, e); }
 });
 
 app.get('/api/equipment/code/:code', async (req, res) => {
@@ -674,7 +725,7 @@ app.get('/api/equipment/code/:code', async (req, res) => {
         if (rows.length === 0) return res.status(404).json({ error: 'Không tìm thấy thiết bị' });
         res.json(rows); // Return Array for Multiple Matches!
     } catch (e) {
-        res.status(500).json({ error: e.message });
+        sendError(res, e);
     }
 });
 
@@ -740,7 +791,7 @@ app.get('/api/transactions', async (req, res) => {
 
         res.json(logsWithEvidence);
     } catch (e) {
-        res.status(500).json({ error: e.message });
+        sendError(res, e);
     }
 });
 
@@ -752,7 +803,7 @@ app.put('/api/transactions/batch/:batch_code/gate_exit_date', async (req, res) =
         await pool.query('UPDATE transactions SET gate_exit_date = ? WHERE batch_code = ?', [date, batch_code]);
         res.json({ message: 'Cập nhật ngày thành công' });
     } catch (e) {
-        res.status(500).json({ error: e.message });
+        sendError(res, e);
     }
 });
 
@@ -856,7 +907,7 @@ app.post('/api/transactions', async (req, res) => {
         res.json({ message: 'Lưu phiếu giao dịch thành công!', batch_code });
     } catch (e) {
         await connection.rollback();
-        res.status(500).json({ error: e.message });
+        sendError(res, e);
     } finally {
         connection.release();
     }
@@ -889,7 +940,7 @@ app.get('/api/lookup/code/:code', async (req, res) => {
 
         res.json(combined);
     } catch (e) {
-        res.status(500).json({ error: e.message });
+        sendError(res, e);
     }
 });
 
@@ -910,7 +961,7 @@ app.post('/api/transactions/evidence', authMiddleware, upload.single('file'), as
         res.json({ message: 'OK', url: imageUrl });
     } catch (e) {
         console.error('Evidence Upload Error:', e);
-        res.status(500).json({ error: e.message });
+        sendError(res, e);
     }
 });
 
@@ -937,7 +988,7 @@ app.delete('/api/transactions/batch/:batch_code', authMiddleware, adminOnly, asy
         res.json({ message: `Đã xóa phiếu ${batch_code} và phục hồi trạng thái thiết bị!` });
     } catch (e) {
         await connection.rollback();
-        res.status(500).json({ error: e.message });
+        sendError(res, e);
     } finally {
         connection.release();
     }
@@ -964,7 +1015,7 @@ app.delete('/api/transactions/:id', authMiddleware, adminOnly, async (req, res) 
         res.json({ message: 'Đã xóa lịch sử và phục hồi trạng thái thiết bị!' });
     } catch (e) {
         await connection.rollback();
-        res.status(500).json({ error: e.message });
+        sendError(res, e);
     } finally {
         connection.release();
     }
@@ -975,7 +1026,7 @@ app.get('/api/maintenance/:equipmentId', authMiddleware, async (req, res) => {
     try {
         const [rows] = await pool.query('SELECT * FROM maintenance_logs WHERE equipment_id = ? ORDER BY date DESC', [req.params.equipmentId]);
         res.json(rows);
-    } catch (e) { res.status(500).json({ error: e.message }); }
+    } catch (e) { sendError(res, e); }
 });
 
 // 12. API EXTRAS - Dashboard Stats & Trends
@@ -1016,7 +1067,7 @@ app.get('/api/stats/trends', authMiddleware, async (req, res) => {
             calibTrends: calibRows
         });
     } catch (e) {
-        res.status(500).json({ error: e.message });
+        sendError(res, e);
     }
 });
 
@@ -1042,7 +1093,7 @@ app.post('/api/maintenance', authMiddleware, async (req, res) => {
         res.json({ message: 'Đã lưu lịch sử bảo trì thành công!' });
     } catch (e) {
         await connection.rollback();
-        res.status(500).json({ error: e.message });
+        sendError(res, e);
     } finally {
         connection.release();
     }
@@ -1050,8 +1101,8 @@ app.post('/api/maintenance', authMiddleware, async (req, res) => {
 
 // Lỗi từ middleware (vd: file upload quá 15MB) trả về JSON thay vì trang HTML
 app.use((err, req, res, next) => {
-    const status = err.code === 'LIMIT_FILE_SIZE' ? 413 : (err.status || 500);
-    res.status(status).json({ error: err.code === 'LIMIT_FILE_SIZE' ? 'File quá lớn (tối đa 15MB)' : err.message });
+    if (err.code === 'LIMIT_FILE_SIZE') return res.status(413).json({ error: 'File quá lớn (tối đa 15MB)' });
+    sendError(res, err, err.status || 500);
 });
 
 app.listen(PORT, () => console.log(`Server running on port ${PORT}`));

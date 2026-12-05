@@ -73,7 +73,15 @@ A comprehensive Preventive Maintenance (PM) Management System designed for effic
    ```
    - Access the application at `http://localhost:5173`.
 
+## 🧪 Test
+
+`cd server && npm test` — chạy test API trên database riêng `<DB_NAME>_test` (tạo lại từ `database/schema.sql` mỗi lần, không đụng dữ liệu thật).
+Kiểm tra: bắt buộc đăng nhập, nhập/xuất/hủy/xuất nội bộ, hoàn tác khi xóa phiếu, tồn kho hàng số lượng và linh kiện, chặn xóa thiết bị có lịch sử, khóa đăng nhập sau 5 lần sai.
+
 ## 🚚 Sao lưu & chuyển server
+
+Máy này đã có lịch Windows Task Scheduler **"PM System Backup"** chạy `backup.bat` lúc 2:00 sáng mỗi ngày
+(log: `backups\backup.log`). Đặt `BACKUP_COPY_DIR` trong `server\.env` để chép thêm sang ổ khác, `BACKUP_KEEP` = số bản giữ lại.
 
 **Máy cũ:** chạy `backup.bat` → tạo thư mục `backups\<ngày_giờ>\` gồm `database.sql` (toàn bộ dữ liệu) và `uploads\` (ảnh).
 Nên chạy định kỳ để có bản sao lưu. Thư mục `backups/` chứa dữ liệu thật nên không đưa lên git.

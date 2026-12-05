@@ -569,6 +569,53 @@ app.put('/api/equipment/:id', async (req, res) => {
     } catch (e) { sendError(res, e); }
 });
 
+// Gán vị trí cho nhiều thiết bị một lần (quét tại line).
+// Chọn tới đâu gán tới đó: có jig thì dùng jig; chỉ có trạm thì dùng jig ẩn của trạm; chỉ có line thì dùng trạm/jig ẩn của line.
+app.post('/api/equipment/assign-location', async (req, res) => {
+    const { line_id, station_id, jig_id, equipment_ids } = req.body || {};
+    const ids = [...new Set((Array.isArray(equipment_ids) ? equipment_ids : []).map(Number).filter(Number.isInteger))];
+    if (ids.length === 0) return res.status(400).json({ error: 'Chưa có thiết bị nào trong danh sách' });
+    if (!line_id && !station_id && !jig_id) return res.status(400).json({ error: 'Chưa chọn vị trí' });
+
+    const connection = await pool.getConnection();
+    try {
+        await connection.beginTransaction();
+        // Thiết bị đang ở ngoài HSE (đã xuất) thì không thể đang nằm trên line
+        const [found] = await connection.query('SELECT id, code, is_at_hse FROM equipment WHERE id IN (?) FOR UPDATE', [ids]);
+        if (found.length !== ids.length) throw Object.assign(new Error('Có thiết bị không tồn tại'), { status: 400 });
+        const outside = found.filter(e => !e.is_at_hse).map(e => e.code);
+        if (outside.length) throw Object.assign(new Error(`Thiết bị không ở HSE (đã xuất): ${outside.join(', ')}`), { status: 400 });
+        let targetJigId;
+        if (jig_id) {
+            const [rows] = await connection.query('SELECT id FROM jigs WHERE id = ?', [jig_id]);
+            if (!rows.length) throw Object.assign(new Error('Jig không tồn tại'), { status: 400 });
+            targetJigId = rows[0].id;
+        } else {
+            let stationId = station_id;
+            if (stationId) {
+                const [rows] = await connection.query('SELECT id FROM stations WHERE id = ?', [stationId]);
+                if (!rows.length) throw Object.assign(new Error('Trạm không tồn tại'), { status: 400 });
+            } else {
+                const [rows] = await connection.query('SELECT id FROM `lines` WHERE id = ?', [line_id]);
+                if (!rows.length) throw Object.assign(new Error('Line không tồn tại'), { status: 400 });
+                stationId = await ensureUnsignedStationForLine(connection, line_id);
+            }
+            await ensureUnsignedJigForStation(connection, stationId);
+            const [rows] = await connection.query('SELECT id FROM jigs WHERE station_id = ? AND name = ? LIMIT 1', [stationId, UNSIGNED_JIG_NAME]);
+            targetJigId = rows[0].id;
+        }
+        const [result] = await connection.query('UPDATE equipment SET jig_id = ? WHERE id IN (?)', [targetJigId, ids]);
+        await connection.commit();
+        res.json({ updated: result.affectedRows, jig_id: targetJigId });
+    } catch (e) {
+        await connection.rollback();
+        if (e.status === 400) return res.status(400).json({ error: e.message });
+        sendError(res, e);
+    } finally {
+        connection.release();
+    }
+});
+
 // 5.1 Quản lý Spare Parts (Mới)
 app.get('/api/spare-parts', async (req, res) => {
     try {

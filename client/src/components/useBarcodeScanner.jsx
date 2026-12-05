@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useRef, useState } from 'react';
+﻿import React, { useEffect, useId, useRef, useState } from 'react';
 import { Html5Qrcode, Html5QrcodeSupportedFormats as F } from 'html5-qrcode';
 import { createPortal } from 'react-dom';
 import { Maximize, X, Zap } from 'lucide-react';
@@ -83,7 +83,12 @@ const addWhiteMargin = async (file, scale) => {
 
 // Dùng: const scanner = useBarcodeScanner(code => ...);
 //   <button onClick={scanner.toggle}>, {scanner.captureInput}, {scanner.view}, scanner.scanning
-export function useBarcodeScanner(onDecoded) {
+// options.continuous: quét liên tục, popup không tự đóng (bỏ qua cùng một mã trong 2 giây)
+// options.footer: nội dung hiện dưới khung camera (vd. số mã đã quét)
+export function useBarcodeScanner(onDecoded, options = {}) {
+    const { continuous = false, footer = null } = options;
+    const continuousRef = useRef(continuous);
+    continuousRef.current = continuous;
     const { lang } = useLanguage();
     const vi = lang !== 'en';
     const readerId = `reader-${useId().replace(/[^a-zA-Z0-9]/g, '')}`;
@@ -105,6 +110,8 @@ export function useBarcodeScanner(onDecoded) {
         window.addEventListener('keydown', onKey);
         let cancelled = false;
         let decoded = false;
+        let lastCode = '';
+        let lastAt = 0;
         const scanner = new Html5Qrcode(readerId, SCANNER_OPTIONS);
         scannerRef.current = scanner;
         const stop = () => (scanner.isScanning ? scanner.stop().catch(() => {}) : Promise.resolve());
@@ -117,11 +124,21 @@ export function useBarcodeScanner(onDecoded) {
                     // khi đó không hiện preview camera (vẫn đọc được mã nhưng màn hình trống)
                     { fps: 15, qrbox },
                     (text) => {
+                        const code = text.trim();
+                        if (continuousRef.current) {
+                            // Camera đọc cùng một mã nhiều lần mỗi giây: bỏ qua mã vừa đọc trong 2 giây
+                            const now = Date.now();
+                            if (code === lastCode && now - lastAt < 2000) return;
+                            lastCode = code; lastAt = now;
+                            navigator.vibrate?.(80);
+                            onDecodedRef.current(code);
+                            return;
+                        }
                         // Mỗi giây có thể đọc ra nhiều lần cùng một mã: chỉ xử lý lần đầu
                         if (decoded) return;
                         decoded = true;
                         setScanning(false);
-                        onDecodedRef.current(text.trim());
+                        onDecodedRef.current(code);
                     },
                     () => { }
                 );
@@ -254,6 +271,7 @@ export function useBarcodeScanner(onDecoded) {
                     </button>
                 )}
             </div>
+            {footer && <div style={{ width: '100%', maxWidth: '640px' }}>{footer}</div>}
         </div>,
         document.body
     ) : null;

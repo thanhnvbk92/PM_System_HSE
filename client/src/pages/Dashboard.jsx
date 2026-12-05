@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from 'react';
+﻿import React, { useEffect, useState } from 'react';
 import axios from 'axios';
 import { Package, Activity, AlertTriangle, Clock, ShieldCheck, TrendingUp, BarChart2 } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
+import { formatLocation } from '../utils/location';
 import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend, BarChart, Bar, LineChart, Line } from 'recharts';
 
 const StatCard = ({ icon: Icon, label, value, color }) => (
@@ -159,10 +160,12 @@ const Dashboard = () => {
 
             <div className="glass-card">
                 <h3 style={{ marginBottom: '1rem' }}>{t('recently_updated')}</h3>
-                <table>
+                <div className="ls-table-wrap">
+                <table className="ls-table">
                     <thead>
                         <tr>
-                            <th>{t('eq_code')} / {t('eq_name')}</th>
+                            <th>{t('eq_name')}</th>
+                            <th>{t('eq_code')}</th>
                             <th>{t('status')}</th>
                             <th>{t('line_station')}</th>
                             <th>{t('calibration')}</th>
@@ -172,10 +175,8 @@ const Dashboard = () => {
                         {Array.isArray(equipment) && equipment.length > 0 ? (
                             equipment.slice(0, 5).map(item => (
                                 <tr key={item.id}>
-                                    <td>
-                                        <strong>{item.code}</strong>
-                                        <div style={{ fontSize: '0.8rem', color: '#64748b' }}>{item.name}</div>
-                                    </td>
+                                    <td className="ls-name" title={item.name}>{item.name}</td>
+                                    <td className="ls-code">{item.code}</td>
                                     <td>
                                         <span className={`badge status-${item.status ? item.status.toLowerCase().replace(' ', '-') : 'ok'}`}>
                                             {item.status === 'OK' ? 'Sẵn sàng (OK)' :
@@ -184,9 +185,8 @@ const Dashboard = () => {
                                                         item.status === 'Maintenance' ? 'Bảo trì' : (item.status || 'OK')}
                                         </span>
                                     </td>
-                                    <td>
-                                        <div style={{ fontSize: '0.85rem' }}>{item.line_name || '---'} &gt; {item.station_name || '---'}</div>
-                                        <div style={{ fontSize: '0.75rem', color: '#64748b' }}>{item.jig_name || '---'}</div>
+                                    <td className="ls-loc">
+                                        {formatLocation(item) || <span className="ls-muted">{t('general_system')}</span>}
                                     </td>
                                     <td>
                                         {item.is_calibrated ? (
@@ -198,10 +198,11 @@ const Dashboard = () => {
                                 </tr>
                             ))
                         ) : (
-                            <tr><td colSpan="4" style={{ textAlign: 'center', padding: '1rem', color: '#94a3b8' }}>{t('no_data')}</td></tr>
+                            <tr><td colSpan="5" style={{ textAlign: 'center', padding: '1rem', color: '#94a3b8' }}>{t('no_data')}</td></tr>
                         )}
                     </tbody>
                 </table>
+                </div>
             </div>
 
             <style>{`

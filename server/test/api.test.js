@@ -157,6 +157,48 @@ test('Không xóa được thiết bị đã có lịch sử', async () => {
     assert.equal((await api('DELETE', `/api/equipment/${fresh}`)).status, 200);
 });
 
+test('Gán vị trí hàng loạt: theo jig, theo trạm (jig ẩn), theo line (trạm ẩn)', async () => {
+    const line = await api('POST', '/api/locations/lines', { name: `L-T-${Date.now()}` });
+    assert.equal(line.status, 200, JSON.stringify(line.body));
+    const lineId = line.body.id;
+    const st = await api('POST', '/api/locations/stations', { name: 'ST-T', line_id: lineId });
+    const stationId = st.body.id;
+    const jig = await api('POST', '/api/locations/jigs', { name: 'JIG-T', station_id: stationId });
+    const jigId = jig.body.id;
+    const a = await newEquipment();
+    const b = await newEquipment();
+
+    let r = await api('POST', '/api/equipment/assign-location', { line_id: lineId, station_id: stationId, jig_id: jigId, equipment_ids: [a, b] });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.updated, 2);
+    assert.equal((await equipment(a)).jig_id, jigId);
+
+    // Chỉ chọn trạm: dùng jig ẩn của trạm
+    r = await api('POST', '/api/equipment/assign-location', { line_id: lineId, station_id: stationId, equipment_ids: [a] });
+    const [[unsignedJig]] = await db.query('SELECT j.id FROM jigs j WHERE j.station_id = ? AND j.name = ?', [stationId, 'UnsignedJig']);
+    assert.equal((await equipment(a)).jig_id, unsignedJig.id);
+
+    // Chỉ chọn line: dùng trạm ẩn + jig ẩn của line
+    r = await api('POST', '/api/equipment/assign-location', { line_id: lineId, equipment_ids: [b] });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    const [[loc]] = await db.query('SELECT s.name AS station, s.line_id FROM equipment e JOIN jigs j ON e.jig_id = j.id JOIN stations s ON j.station_id = s.id WHERE e.id = ?', [b]);
+    assert.equal(loc.station, 'UnsignedStation');
+    assert.equal(loc.line_id, lineId);
+
+    assert.equal((await api('POST', '/api/equipment/assign-location', { line_id: lineId, equipment_ids: [] })).status, 400);
+    assert.equal((await api('POST', '/api/equipment/assign-location', { jig_id: 99999999, equipment_ids: [a] })).status, 400);
+    assert.equal((await equipment(a)).jig_id, unsignedJig.id, 'jig sai thì không đổi gì');
+
+    // Thiết bị đã xuất (không ở HSE): báo lỗi, không đổi vị trí của cả danh sách
+    const out = await newEquipment();
+    await move('Export', [{ id: out, quantity: 1 }]);
+    r = await api('POST', '/api/equipment/assign-location', { jig_id: jigId, equipment_ids: [a, out] });
+    assert.equal(r.status, 400);
+    assert.match(r.body.error, /không ở HSE/);
+    assert.equal((await equipment(a)).jig_id, unsignedJig.id);
+    assert.equal((await equipment(out)).jig_id, null);
+});
+
 test('Lỗi SQL không lộ chi tiết DB', async () => {
     const code = `DUP-${Date.now()}`;
     await newEquipment({ code });

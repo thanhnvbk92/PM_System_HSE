@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+﻿import React, { useEffect, useState } from 'react';
 import axios from 'axios';
 import { ShieldCheck, Calendar, User, FileText, Download, History, Clock, Check, X, Search, Filter, CheckSquare, Square } from 'lucide-react';
 import Papa from 'papaparse';
@@ -386,32 +386,34 @@ const Calibrations = () => {
                         </div>
                     )}
                 </div>
-                <table>
+                <div className="ls-table-wrap">
+                <table className="ls-table">
                     <thead>
-                        <tr style={{ background: '#f1f5f9' }}>
+                        <tr>
                             {viewMode === 'schedule' ? (
                                 <>
                                     <th style={{ width: '40px', paddingLeft: '1.25rem' }}>
                                         <input type="checkbox" checked={selectedIds.length === filteredItems.length && filteredItems.length > 0} onChange={toggleSelectAll} style={{ width: '16px', height: '16px' }} />
                                     </th>
                                     <th style={{ width: '64px' }}>STT</th>
-                                    <th style={{ padding: '1rem' }}>{t('eq_code')}</th>
                                     <th>{t('eq_name')}</th>
+                                    <th>{t('eq_code')}</th>
                                     <th>{lang === 'vi' ? 'Số Serial (S/N)' : 'Serial No.'}</th>
                                     <th>{t('last_calibration')}</th>
                                     <th>{t('next_calibration')}</th>
                                     <th>{t('status')}</th>
-                                    <th style={{ textAlign: 'right', paddingRight: '1.25rem' }}>{t('actions')}</th>
+                                    <th className="ls-sticky" style={{ textAlign: 'right' }}>{t('actions')}</th>
                                 </>
                             ) : (
                                 <>
                                     <th style={{ width: '64px', paddingLeft: '1.25rem' }}>STT</th>
-                                    <th style={{ padding: '1rem', paddingLeft: '1.25rem' }}>{t('equipment_identity')}</th>
+                                    <th>{t('eq_name')}</th>
+                                    <th>{t('eq_code')}</th>
                                     <th>{lang === 'vi' ? 'Kết quả' : 'Result'}</th>
                                     <th>{lang === 'vi' ? 'Người thực hiện' : 'Technician'}</th>
                                     <th>{lang === 'vi' ? 'Số GCN' : 'Cert No.'}</th>
                                     <th>{lang === 'vi' ? 'Ngày đến hạn tiếp' : 'Next Due'}</th>
-                                    <th style={{ textAlign: 'right', paddingRight: '1.25rem' }}>{t('actions')}</th>
+                                    <th className="ls-sticky" style={{ textAlign: 'right' }}>{t('actions')}</th>
                                 </>
                             )}
                         </tr>
@@ -426,7 +428,8 @@ const Calibrations = () => {
                                             <input type="checkbox" checked={selectedIds.includes(item.id)} onChange={() => toggleSelect(item.id)} style={{ width: '16px', height: '16px' }} />
                                         </td>
                                         <td style={{ color: '#64748b', fontWeight: '700' }}>{pageStart + index + 1}</td>
-                                        <td style={{ padding: '1rem' }}>
+                                        <td className="ls-name" title={item.name}>{item.name}</td>
+                                        <td style={{ whiteSpace: 'nowrap' }}>
                                             <div style={{ fontWeight: '800', color: '#1e293b' }}>{item.code}</div>
                                             {activeTab === 'inProgress' && (
                                                 <div style={{ marginTop: '0.25rem', color: '#b45309', fontSize: '0.75rem', fontWeight: '700' }}>
@@ -435,12 +438,7 @@ const Calibrations = () => {
                                             )}
                                         </td>
                                         <td>
-                                            <div style={{ fontSize: '0.9rem', color: '#475569', fontWeight: '600' }}>{item.name}</div>
-                                        </td>
-                                        <td>
-                                            <span style={{ fontSize: '0.9rem', color: '#475569', background: '#f1f5f9', padding: '0.2rem 0.5rem', borderRadius: '4px', border: '1px solid #e2e8f0' }}>
-                                                {item.serial_no || 'N/A'}
-                                            </span>
+                                            <span className="ls-mono">{item.serial_no || '—'}</span>
                                         </td>
                                         <td>{item.last_calibration ? new Date(item.last_calibration).toLocaleDateString(dateLocale) : t('none')}</td>
                                         <td>
@@ -454,7 +452,7 @@ const Calibrations = () => {
                                                 {normalizeEquipmentStatus(item.status)}
                                             </span>
                                         </td>
-                                        <td style={{ textAlign: 'right', paddingRight: '1.25rem' }}>
+                                        <td className="ls-sticky" style={{ textAlign: 'right' }}>
                                             <div style={{ display: 'flex', gap: '0.4rem', justifyContent: 'flex-end' }}>
                                                 <button className="btn btn-primary" style={{ padding: '0.4rem 0.75rem', fontSize: '0.8rem' }} onClick={() => handleOpenUpdate(item)}>
                                                     {t('update_result')}
@@ -478,10 +476,8 @@ const Calibrations = () => {
                             paginatedLogs.length > 0 ? paginatedLogs.map((log, index) => (
                                 <tr key={log.id} style={{ borderBottom: '1px solid #f1f5f9' }}>
                                     <td style={{ paddingLeft: '1.25rem', color: '#64748b', fontWeight: '700' }}>{pageStart + index + 1}</td>
-                                    <td style={{ padding: '1rem', paddingLeft: '1.25rem' }}>
-                                        <div style={{ fontWeight: '800', color: '#1e293b' }}>{log.equipment_code}</div>
-                                        <div style={{ fontSize: '0.85rem', color: '#64748b' }}>{log.equipment_name}</div>
-                                    </td>
+                                    <td className="ls-name" title={log.equipment_name}>{log.equipment_name}</td>
+                                    <td className="ls-code">{log.equipment_code}</td>
                                     <td>
                                         <span className={`badge status-${log.result === 'Passed' ? 'available' : 'maintenance'}`}>
                                             {log.result === 'Passed' ? t('passed') : (log.result === 'Failed' ? t('failed') : t('needs_repair'))}
@@ -494,7 +490,7 @@ const Calibrations = () => {
                                             {log.next_due_date ? new Date(log.next_due_date).toLocaleDateString(dateLocale) : '---'}
                                         </span>
                                     </td>
-                                    <td style={{ textAlign: 'right', paddingRight: '1.25rem' }}>
+                                    <td className="ls-sticky" style={{ textAlign: 'right' }}>
                                         <button className="btn" style={{ padding: '0.4rem 0.75rem', fontSize: '0.8rem', background: '#f8fafc', border: '1px solid #e2e8f0', marginLeft: 'auto' }} onClick={() => handleViewHistory({ id: log.equipment_id, name: log.equipment_name, code: log.equipment_code })}>
                                             <History size={14} color="#6366f1" />
                                         </button>
@@ -502,7 +498,7 @@ const Calibrations = () => {
                                 </tr>
                             )) : (
                                 <tr>
-                                    <td colSpan="7" style={{ textAlign: 'center', padding: '3rem', color: '#94a3b8' }}>
+                                    <td colSpan="8" style={{ textAlign: 'center', padding: '3rem', color: '#94a3b8' }}>
                                         <FileText size={48} style={{ opacity: 0.2, marginBottom: '1rem' }} /><br />
                                         {lang === 'vi' ? `Không có thiết bị nào được hiệu chuẩn vào ngày ${new Date(logDate).toLocaleDateString('vi-VN')}` : `No equipment calibrated on ${new Date(logDate).toLocaleDateString()}`}
                                     </td>
@@ -511,6 +507,7 @@ const Calibrations = () => {
                         )}
                     </tbody>
                 </table>
+                </div>
                 {totalRows > pageSize && (
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem', paddingTop: '1rem', borderTop: '1px solid #f1f5f9', marginTop: '1rem' }}>
                         <div style={{ color: '#64748b', fontSize: '0.9rem' }}>

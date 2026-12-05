@@ -1,9 +1,10 @@
 ﻿import React, { useEffect, useState, useMemo, useRef } from 'react';
 import axios from 'axios';
-import { Plus, Search, Warehouse, MapPin, Monitor, Printer, Camera, Download, Upload, X, Check, Zap, Maximize, Wrench, History, Filter, ShieldCheck } from 'lucide-react';
+import { Plus, Search, Warehouse, MapPin, Monitor, Printer, Camera, Download, Upload, X, Pencil, Wrench, History, Filter, ShieldCheck } from 'lucide-react';
 import { useBarcodeScanner } from '../components/useBarcodeScanner';
 import Papa from 'papaparse';
 import { useLanguage } from '../context/LanguageContext';
+import { formatLocation } from '../utils/location';
 
 const Equipment = () => {
     const { t, lang } = useLanguage();
@@ -77,6 +78,73 @@ const Equipment = () => {
     useEffect(() => {
         setVisibleCount(60);
     }, [searchTerm, columnFilters]);
+
+    // ---- Hiển thị danh sách ----
+    const L = (vi, en, ko) => (lang === 'vi' ? vi : lang === 'ko' ? (ko || en) : en);
+    const anyLabel = L('-- Tất cả --', '-- All --', '-- 전체 --');
+    const storageLabel = L('Kho', 'Storage', '창고');
+    const inStockLabel = L('Tại kho', 'In stock', '창고 내');
+    const outLabel = L('Đã xuất', 'Checked out', '출고됨');
+    const installLabel = L('Nơi lắp đặt', 'Installed at', '설치 위치');
+    const [showFilters, setShowFilters] = useState(false);
+    const activeFilterCount = Object.values(columnFilters).filter(v => v !== '').length;
+    const owners = useMemo(() => [...new Set(items.map(i => i.owner_company).filter(Boolean))].sort(), [items]);
+    const statuses = useMemo(() => [...new Set(items.map(i => i.status).filter(Boolean))].sort(), [items]);
+    const lineNames = useMemo(() => [...new Set(items.map(i => i.line_name).filter(Boolean))].sort(), [items]);
+    const visibleItems = filteredItems.slice(0, visibleCount);
+
+    const thumb = (item, size) => (
+        <div style={{ width: size, height: size, flexShrink: 0, borderRadius: 8, background: '#f1f5f9', display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
+            {item.image_url
+                ? <img src={item.image_url} alt="" loading="lazy" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                : <Monitor size={size / 2.4} color="#94a3b8" />}
+        </div>
+    );
+
+    const STATUS_COLORS = { OK: ['#dcfce7', '#166534'], NG: ['#fee2e2', '#991b1b'] };
+    const statusBadge = (item) => {
+        const [bg, fg] = STATUS_COLORS[item.status] || ['#e0e7ff', '#3730a3'];
+        return <span className="ls-pill" style={{ background: bg, color: fg }}>{item.status || 'OK'}</span>;
+    };
+
+    const storageBadge = (item) => item.is_at_hse
+        ? <span className="ls-pill" style={{ background: '#ecfdf5', color: '#047857' }}><Warehouse size={12} /> {inStockLabel}</span>
+        : <span className="ls-pill" style={{ background: '#fff7ed', color: '#c2410c' }}><Warehouse size={12} /> {outLabel}</span>;
+
+    const locationText = (item) => {
+        const text = formatLocation(item);
+        return text
+            ? <span title={text}><MapPin size={12} style={{ verticalAlign: '-1px', marginRight: 3 }} />{text}</span>
+            : <span className="ls-muted">{t('general_system')}</span>;
+    };
+
+    const calibrationText = (item) => {
+        if (item.is_bulk || !item.is_calibrated) return <span className="ls-muted">—</span>;
+        const exp = item.expiry_date ? new Date(item.expiry_date) : null;
+        const expired = exp && exp < new Date();
+        return (
+            <span className="ls-pill" style={{ background: expired ? '#fee2e2' : '#f0f9ff', color: expired ? '#b91c1c' : '#0369a1' }}>
+                <ShieldCheck size={12} /> {exp ? exp.toLocaleDateString(lang === 'vi' ? 'vi-VN' : 'en-US') : 'N/A'}
+            </span>
+        );
+    };
+
+    const actionButtons = (item, withText) => (
+        <div className="ls-actions">
+            <button type="button" className="ls-act" onClick={() => handleEdit(item)} title={t('edit')}>
+                {withText && <Pencil size={16} />}{t('edit')}
+            </button>
+            <button type="button" className="ls-act" onClick={() => handleHistoryClick(item)} title={L('Lịch sử', 'History', '이력')} style={{ color: '#6366f1' }}>
+                <History size={16} />{withText && L('Lịch sử', 'History', '이력')}
+            </button>
+            <button type="button" className="ls-act" onClick={() => handleMaintenanceClick(item)} title={L('Bảo trì / sửa chữa', 'Maintenance', '유지보수')} style={{ color: '#d97706' }}>
+                <Wrench size={16} />{withText && L('Bảo trì', 'Maint.', '유지보수')}
+            </button>
+            <button type="button" className="ls-act" onClick={() => handlePrintLabel(item)} title={L('In tem', 'Print label', '라벨 인쇄')} style={{ color: '#2563eb' }}>
+                <Printer size={16} />{withText && L('In tem', 'Label', '라벨')}
+            </button>
+        </div>
+    );
 
     const resetFilters = () => {
         setSearchTerm('');
@@ -644,223 +712,177 @@ const Equipment = () => {
                 </div>
             </div>
 
-            <div className="glass-card search-container">
-                <div className="search-header">
-                    <div className="search-main">
-                        <div className="search-input-wrapper">
-                            <Search size={22} className="search-icon" />
-                            <input
-                                type="text"
-                                placeholder={t('search_placeholder') || 'Tìm kiếm theo tên, mã, serial...'}
-                                value={searchTerm}
-                                onChange={e => setSearchTerm(e.target.value)}
-                                className="search-input"
-                            />
-                            <button
-                                className={`scan-btn ${scanner.scanning ? 'active' : ''}`}
-                                onClick={scanner.toggle}
-                                title="Quét mã QR/Barcode"
-                            >
-                                <Camera size={24} />
+            <div className="glass-card ls-card">
+                <div className="ls-toolbar">
+                    <div className="search-input-wrapper">
+                        <Search size={20} className="search-icon" />
+                        <input
+                            type="text"
+                            placeholder={t('search_placeholder') || 'Tìm kiếm theo tên, mã, serial...'}
+                            value={searchTerm}
+                            onChange={e => setSearchTerm(e.target.value)}
+                            className="search-input"
+                        />
+                        {searchTerm && (
+                            <button type="button" className="search-clear" onClick={() => setSearchTerm('')} title={L('Xóa', 'Clear', '지우기')}>
+                                <X size={18} />
                             </button>
-                            {scanner.captureInput}
-                        </div>
-
-                        <div className="search-stats">
-                            <div className="stats-item">
-                                <span className="stats-label">{t('results')}:</span>
-                                <span className="stats-value">{filteredItems.length}</span>
-                                <span className="stats-total">/ {items.length}</span>
-                            </div>
-                        </div>
+                        )}
+                        <button
+                            type="button"
+                            className={`scan-btn ${scanner.scanning ? 'active' : ''}`}
+                            onClick={scanner.toggle}
+                            title={L('Quét mã QR / Barcode', 'Scan QR / barcode', 'QR/바코드 스캔')}
+                        >
+                            <Camera size={22} />
+                        </button>
+                        {scanner.captureInput}
                     </div>
+                    <button type="button" className={`ls-filter-btn ${showFilters ? 'on' : ''}`} onClick={() => setShowFilters(v => !v)}>
+                        <Filter size={16} /> {L('Bộ lọc', 'Filters', '필터')}
+                        {activeFilterCount > 0 && <span className="ls-filter-count">{activeFilterCount}</span>}
+                    </button>
+                    <div className="ls-result">
+                        <b>{filteredItems.length}</b> / {items.length}
+                    </div>
+                </div>
 
-                    {scanner.view}
+                {scanner.view}
 
-                    <div className="filter-dashboard">
-                        <div className="filter-grid">
-                            <div className="filter-group">
-                                <label><Filter size={14} /> {t('category_label')}</label>
-                                <select
-                                    value={columnFilters.category}
-                                    onChange={e => setColumnFilters({ ...columnFilters, category: e.target.value })}
-                                    className="filter-select"
-                                >
-                                    <option value="">-- {t('all') || 'Tất cả'} --</option>
-                                    {categories.map(c => <option key={c.id} value={c.name}>{c.name}</option>)}
-                                </select>
-                            </div>
-                            <div className="filter-group">
-                                <label><Warehouse size={14} /> {t('owner_label')}</label>
-                                <select
-                                    value={columnFilters.owner_company}
-                                    onChange={e => setColumnFilters({ ...columnFilters, owner_company: e.target.value })}
-                                    className="filter-select"
-                                >
-                                    <option value="">-- {t('all')} --</option>
-                                    {[...new Set(items.map(i => i.owner_company))].filter(Boolean).map(c => <option key={c} value={c}>{c}</option>)}
-                                </select>
-                            </div>
-                            <div className="filter-group">
-                                <label><Monitor size={14} /> {t('status')}</label>
-                                <select
-                                    value={columnFilters.status}
-                                    onChange={e => setColumnFilters({ ...columnFilters, status: e.target.value })}
-                                    className="filter-select"
-                                >
-                                    <option value="">-- {t('all')} --</option>
-                                    <option value="OK">OK</option>
-                                    <option value="NG">NG</option>
-                                </select>
-                            </div>
-                            <div className="filter-group">
-                                <label><MapPin size={14} /> {t('location')}</label>
-                                <select
-                                    value={columnFilters.is_at_hse}
-                                    onChange={e => setColumnFilters({ ...columnFilters, is_at_hse: e.target.value })}
-                                    className="filter-select"
-                                >
-                                    <option value="">-- {t('all')} --</option>
-                                    <option value="1">{t('at_hse')}</option>
-                                    <option value="0">{t('outside')}</option>
-                                </select>
-                            </div>
-                            <div className="filter-group">
-                                <label><History size={14} /> Chuyền/Line</label>
-                                <select
-                                    value={columnFilters.line_name}
-                                    onChange={e => setColumnFilters({ ...columnFilters, line_name: e.target.value })}
-                                    className="filter-select"
-                                >
-                                    <option value="">-- {t('all')} --</option>
-                                    {[...new Set(items.map(i => i.line_name))].filter(Boolean).map(l => <option key={l} value={l}>{l}</option>)}
-                                </select>
-                            </div>
+                {showFilters && (
+                    <div className="ls-filters">
+                        <div className="filter-group">
+                            <label>{t('category')}</label>
+                            <select value={columnFilters.category} onChange={e => setColumnFilters({ ...columnFilters, category: e.target.value })} className="filter-select">
+                                <option value="">{anyLabel}</option>
+                                {categories.map(c => <option key={c.id} value={c.name}>{c.name}</option>)}
+                            </select>
                         </div>
-                        {(searchTerm || Object.values(columnFilters).some(v => v !== '')) && (
-                            <button className="clear-btn" onClick={resetFilters} style={{ alignSelf: 'flex-end', height: '42px' }}>
+                        <div className="filter-group">
+                            <label>{t('owner')}</label>
+                            <select value={columnFilters.owner_company} onChange={e => setColumnFilters({ ...columnFilters, owner_company: e.target.value })} className="filter-select">
+                                <option value="">{anyLabel}</option>
+                                {owners.map(c => <option key={c} value={c}>{c}</option>)}
+                            </select>
+                        </div>
+                        <div className="filter-group">
+                            <label>{t('status')}</label>
+                            <select value={columnFilters.status} onChange={e => setColumnFilters({ ...columnFilters, status: e.target.value })} className="filter-select">
+                                <option value="">{anyLabel}</option>
+                                {statuses.map(s => <option key={s} value={s}>{s}</option>)}
+                            </select>
+                        </div>
+                        <div className="filter-group">
+                            <label>{storageLabel}</label>
+                            <select value={columnFilters.is_at_hse} onChange={e => setColumnFilters({ ...columnFilters, is_at_hse: e.target.value })} className="filter-select">
+                                <option value="">{anyLabel}</option>
+                                <option value="1">{inStockLabel}</option>
+                                <option value="0">{outLabel}</option>
+                            </select>
+                        </div>
+                        <div className="filter-group">
+                            <label>Line</label>
+                            <select value={columnFilters.line_name} onChange={e => setColumnFilters({ ...columnFilters, line_name: e.target.value })} className="filter-select">
+                                <option value="">{anyLabel}</option>
+                                {lineNames.map(l => <option key={l} value={l}>{l}</option>)}
+                            </select>
+                        </div>
+                        {activeFilterCount > 0 && (
+                            <button type="button" className="clear-btn" onClick={resetFilters}>
                                 <X size={16} /> {t('clear_filters')}
                             </button>
                         )}
                     </div>
+                )}
+
+                {/* Máy tính: bảng */}
+                <div className="ls-table-wrap ls-hide-mobile">
+                    <table className="ls-table">
+                        <thead>
+                            <tr>
+                                <th>{t('eq_name')}</th>
+                                <th>{t('image')}</th>
+                                <th>{t('eq_code')}</th>
+                                <th>Part No</th>
+                                <th>Serial</th>
+                                <th>{t('status')}</th>
+                                <th>{storageLabel}</th>
+                                <th>{installLabel}</th>
+                                <th>{t('category')} / {t('owner')}</th>
+                                <th className="num">{L('SL', 'Qty', '수량')}</th>
+                                <th>{t('calibrations')}</th>
+                                <th className="ls-sticky">{L('Thao tác', 'Actions', '작업')}</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {visibleItems.map(item => (
+                                <tr key={item.id}>
+                                    <td className="ls-name" title={item.name}>{item.name}</td>
+                                    <td>{thumb(item, 40)}</td>
+                                    <td className="ls-code">{item.code}</td>
+                                    <td className="ls-mono" title={item.part_no || ''}>{item.part_no || <span className="ls-muted">—</span>}</td>
+                                    <td className="ls-mono" title={item.serial_no || ''}>{item.serial_no || <span className="ls-muted">—</span>}</td>
+                                    <td>{statusBadge(item)}</td>
+                                    <td>{storageBadge(item)}</td>
+                                    <td className="ls-loc">{locationText(item)}</td>
+                                    <td>
+                                        <div className="ls-cat">{item.category_name || item.category || '—'}</div>
+                                        <div className="ls-muted">{item.owner_company || ''}</div>
+                                    </td>
+                                    <td className="num">
+                                        <b>{item.is_bulk ? (Number(item.current_quantity) || 0) : 1}</b> <span className="ls-muted">{item.unit || 'ea'}</span>
+                                    </td>
+                                    <td>{calibrationText(item)}</td>
+                                    <td className="ls-sticky">{actionButtons(item, false)}</td>
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
                 </div>
 
-                <table>
-                    <thead>
-                        <tr>
-                            <th>{t('image')}</th>
-                            <th>{t('eq_code')} / Part No</th>
-                            <th>{t('eq_name')}</th>
-                            <th>{t('category')} / {t('owner')}</th>
-                            <th>{t('quantity')}</th>
-                            <th>{t('status')}</th>
-                            <th>{t('real_location')}</th>
-                            <th>{t('location')}</th>
-                            <th>{t('calibrations')}</th>
-                            <th>{t('actions')}</th>
-                        </tr>
-                        <tr style={{ background: '#f8fafc' }}>
-                            <th colSpan="10"></th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {Array.isArray(filteredItems) && filteredItems.length > 0 ? (
-                            filteredItems.slice(0, visibleCount).map(item => (
-                                <tr key={item.id}>
-                                    <td>
-                                        <div style={{ width: '48px', height: '48px', borderRadius: '8px', background: '#f1f5f9', display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
-                                            {item.image_url ? <img src={item.image_url} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : <Monitor size={20} color="#94a3b8" />}
-                                        </div>
-                                    </td>
-                                    <td>
-                                        <div style={{ fontWeight: '700', fontSize: '1.1rem' }}>{item.code}</div>
-                                        <div style={{ fontSize: '0.75rem', color: '#64748b' }}>P/N: {item.part_no || 'N/A'}</div>
-                                        <div style={{ fontSize: '0.75rem', color: '#64748b' }}>S/N: {item.serial_no || 'N/A'}</div>
-                                    </td>
-                                    <td>
-                                        <div style={{ fontWeight: '600', color: '#1e293b' }}>{item.name}</div>
-                                    </td>
-                                    <td>
-                                        <div style={{ fontSize: '0.85rem', fontWeight: '600', color: '#2563eb' }}>{item.category_name || item.category || '---'}</div>
-                                        <div style={{ fontSize: '0.75rem', color: '#64748b' }}>Owner: <span style={{ color: '#059669', fontWeight: 'bold' }}>{item.owner_company || ''}</span></div>
-                                    </td>
-                                    <td>
-                                        <div style={{ fontWeight: 'bold', fontSize: '1rem', color: '#334155', textAlign: 'center' }}>
-                                            {item.is_bulk ? (Number(item.current_quantity) || 0) : 1}
-                                            <span style={{ fontSize: '0.75rem', fontWeight: 'normal', color: '#64748b', marginLeft: '4px' }}>{item.unit || 'ea'}</span>
-                                        </div>
-                                    </td>
-                                    <td>
-                                        <span className={`badge`} style={{ background: item.status === 'OK' ? '#dcfce7' : '#fee2e2', color: item.status === 'OK' ? '#166534' : '#991b1b' }}>
-                                            {item.status || 'OK'}
-                                        </span>
-                                    </td>
-                                    <td>
-                                        {item.is_at_hse ? (
-                                            <span style={{ color: '#059669', fontSize: '0.85rem', fontWeight: 'bold', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                                                <Warehouse size={14} /> {t('at_hse')}
-                                            </span>
-                                        ) : (
-                                            <span style={{ color: '#d97706', fontSize: '0.85rem', fontWeight: 'bold', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                                                <Warehouse size={14} /> {t('outside')}
-                                            </span>
-                                        )}
-                                    </td>
-                                    <td>
-                                        <div style={{ fontSize: '0.85rem' }}>
-                                            <Warehouse size={14} style={{ marginRight: '4px', verticalAlign: 'middle' }} /> {item.line_name || t('general_system')}
-                                        </div>
-                                        {item.station_name && (
-                                            <div style={{ fontSize: '0.85rem' }}>
-                                                <MapPin size={14} style={{ marginRight: '4px', verticalAlign: 'middle' }} /> {item.station_name} {item.jig_name ? `> ${item.jig_name}` : ''}
-                                            </div>
-                                        )}
-                                    </td>
-                                    <td>
-                                        {!item.is_bulk ? (
-                                            item.is_calibrated ? (
-                                                <div style={{ fontSize: '0.75rem' }}>
-                                                    <div style={{ color: '#059669', fontWeight: 'bold' }}>✓ {t('calibrations')}</div>
-                                                    <div style={{ color: '#dc2626' }}>Exp: {item.expiry_date ? new Date(item.expiry_date).toLocaleDateString(lang === 'vi' ? 'vi-VN' : 'en-US') : 'N/A'}</div>
-                                                </div>
-                                            ) : <div style={{ color: '#94a3b8', fontSize: '0.75rem' }}>{t('not_required')}</div>
-                                        ) : (
-                                            <div style={{ color: '#94a3b8', fontSize: '0.75rem' }}>---</div>
-                                        )}
-                                    </td>
-                                    <td>
-                                        <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center' }}>
-                                            <button className="btn" onClick={() => handleEdit(item)} title={t('edit')} style={{ fontSize: '0.8rem', padding: '0.25rem 0.5rem' }}>{t('edit')}</button>
-                                            <button className="btn" onClick={() => handleHistoryClick(item)} title="Xem lịch sử" style={{ fontSize: '0.8rem', padding: '0.25rem 0.5rem', color: '#6366f1' }}>
-                                                <History size={16} />
-                                            </button>
-                                            <button className="btn" onClick={() => handleMaintenanceClick(item)} title="Bảo trì/Sửa chữa" style={{ fontSize: '0.8rem', padding: '0.25rem 0.5rem', color: '#d97706' }}>
-                                                <Wrench size={16} />
-                                            </button>
-                                            <button className="btn" title="Print Label" onClick={() => handlePrintLabel(item)} style={{ fontSize: '0.8rem', padding: '0.25rem 0.5rem', color: '#2563eb' }}>
-                                                <Printer size={16} />
-                                            </button>
-                                        </div>
-                                    </td>
-                                </tr>
-                            ))
-                        ) : (
-                            <tr><td colSpan="10" style={{ textAlign: 'center', padding: '2rem', color: '#94a3b8' }}>{loading ? (
-                                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '1rem' }}>
-                                    <div className="spinner"></div>
-                                    <span>{t('loading_data') || 'Đang tải dữ liệu...'}</span>
+                {/* Điện thoại: thẻ */}
+                <div className="ls-cards">
+                    {visibleItems.map(item => (
+                        <div key={item.id} className="ls-mcard">
+                            <div className="ls-mcard-top">
+                                {thumb(item, 56)}
+                                <div style={{ flex: 1, minWidth: 0 }}>
+                                    <div className="ls-mcard-head">
+                                        <span className="ls-code">{item.code}</span>
+                                        {statusBadge(item)}
+                                    </div>
+                                    <div className="ls-mcard-name">{item.name}</div>
+                                    <div className="ls-muted ls-mono">
+                                        P/N: {item.part_no || '—'} · S/N: {item.serial_no || '—'}
+                                    </div>
                                 </div>
-                            ) : t('no_equipment_found')}</td></tr>
-                        )}
-                    </tbody>
-                </table>
+                            </div>
+                            <div className="ls-mcard-meta">
+                                {storageBadge(item)}
+                                <span>{locationText(item)}</span>
+                                <span className="ls-muted">{item.category_name || item.category || '—'} · {item.owner_company || '—'}</span>
+                                {!!item.is_bulk && <span><b>{Number(item.current_quantity) || 0}</b> {item.unit || 'ea'}</span>}
+                                {!item.is_bulk && !!item.is_calibrated && calibrationText(item)}
+                            </div>
+                            {actionButtons(item, true)}
+                        </div>
+                    ))}
+                </div>
+
+                {visibleItems.length === 0 && (
+                    <div style={{ textAlign: 'center', padding: '2rem', color: '#94a3b8' }}>
+                        {loading ? (
+                            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '1rem' }}>
+                                <div className="spinner"></div>
+                                <span>{t('loading_data') || 'Đang tải dữ liệu...'}</span>
+                            </div>
+                        ) : t('no_equipment_found')}
+                    </div>
+                )}
+
                 {filteredItems.length > visibleCount && (
-                    <div style={{ display: 'flex', justifyContent: 'center', marginTop: '2rem', paddingBottom: '1rem' }}>
-                        <button
-                            className="btn btn-primary"
-                            onClick={() => setVisibleCount(prev => prev + 50)}
-                            style={{ padding: '0.75rem 3rem', background: 'linear-gradient(135deg, #6366f1 0%, #4338ca 100%)', boxShadow: '0 4px 12px rgba(99, 102, 241, 0.3)' }}
-                        >
+                    <div style={{ display: 'flex', justifyContent: 'center', marginTop: '1.5rem' }}>
+                        <button className="btn btn-primary ls-more" onClick={() => setVisibleCount(prev => prev + 50)}>
                             {t('load_more') || 'Xem thêm'} ({filteredItems.length - visibleCount})
                         </button>
                     </div>
@@ -1164,53 +1186,6 @@ const Equipment = () => {
                 .input-field { padding: 0.625rem; border-radius: 8px; border: 1px solid #cbd5e1; font-family: inherit; font-size: 0.95rem; }
                 .input-field:focus { outline: none; border-color: #3b82f6; box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.2); }
                 
-                /* New Search & Scanner UI */
-                .search-container { padding: 1.5rem; margin-bottom: 2rem; border: none; box-shadow: 0 10px 25px -5px rgba(0,0,0,0.05), 0 8px 10px -6px rgba(0,0,0,0.05); }
-                .search-header { display: flex; flex-direction: column; gap: 1.5rem; }
-                .search-main { display: flex; align-items: center; gap: 1.5rem; width: 100%; }
-                .search-input-wrapper { flex: 1; position: relative; display: flex; align-items: center; background: #fff; border-radius: 12px; border: 2px solid #e2e8f0; transition: all 0.2s ease; box-shadow: inset 0 2px 4px 0 rgba(0,0,0,0.03); }
-                .search-input-wrapper:focus-within { border-color: #6366f1; box-shadow: 0 0 0 4px rgba(99, 102, 241, 0.1); }
-                .search-icon { position: absolute; left: 16px; color: #94a3b8; pointer-events: none; }
-                .search-input { width: 100%; padding: 1rem 1rem 1rem 3.5rem; border: none; background: transparent; font-size: 1.1rem; font-weight: 500; font-family: inherit; color: #1e293b; }
-                .search-input::placeholder { color: #94a3b8; }
-                .search-input:focus { outline: none; }
-                
-                .scan-btn { padding: 0.75rem 1.25rem; background: #f1f5f9; border: none; border-left: 2px solid #e2e8f0; color: #475569; cursor: pointer; transition: all 0.2s; display: flex; alignItems: center; justifyContent: center; }
-                .scan-btn:hover { background: #e2e8f0; color: #1e293b; }
-                .scan-btn.active { background: #6366f1; color: #fff; border-color: #6366f1; }
-                
-                .search-stats { display: flex; align-items: center; gap: 1rem; border-left: 2px solid #e2e8f0; padding-left: 1.5rem; height: 50px; }
-                .stats-item { display: flex; align-items: baseline; gap: 0.5rem; white-space: nowrap; }
-                .stats-label { font-size: 0.85rem; color: #64748b; font-weight: 700; text-transform: uppercase; letter-spacing: 0.025em; }
-                .stats-value { font-size: 1.75rem; font-weight: 900; color: #6366f1; }
-                .stats-total { font-size: 1rem; color: #94a3b8; font-weight: 600; }
-                
-                .filter-dashboard { margin-top: 1.5rem; padding-top: 1.5rem; border-top: 1px solid #f1f5f9; display: flex; gap: 1rem; align-items: flex-end; }
-                .filter-grid { flex: 1; display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 1rem; }
-                .filter-group { display: flex; flex-direction: column; gap: 0.5rem; }
-                .filter-group label { display: flex; align-items: center; gap: 0.4rem; font-size: 0.75rem; font-weight: 800; color: #64748b; text-transform: uppercase; letter-spacing: 0.05em; }
-                .filter-select { padding: 0.625rem; border-radius: 10px; border: 1px solid #e2e8f0; background: #f8fafc; font-size: 0.9rem; font-weight: 600; color: #1e293b; cursor: pointer; transition: all 0.2s; }
-                .filter-select:hover { border-color: #cbd5e1; background: #fff; }
-                .filter-select:focus { outline: none; border-color: #6366f1; box-shadow: 0 0 0 4px rgba(99, 102, 241, 0.1); background: #fff; }
-
-                .clear-btn { background: #fff; color: #ef4444; border: 1.5px solid #fee2e2; padding: 0.5rem 1.25rem; border-radius: 10px; font-size: 0.85rem; font-weight: 700; cursor: pointer; display: flex; align-items: center; gap: 0.5rem; transition: all 0.2s; white-space: nowrap; }
-                .clear-btn:hover { background: #fef2f2; border-color: #ef4444; transform: translateY(-1px); }
-
-
-                @media (max-width: 768px) {
-                    .search-container { padding: 1rem; }
-                    .search-main { flex-direction: column; gap: 1rem; }
-                    .search-stats { border-left: none; padding-left: 0; width: 100%; justify-content: space-between; border-top: 1px solid #e2e8f0; padding-top: 1rem; }
-                    .search-input { font-size: 1rem; padding-left: 3rem; }
-                    .search-icon { left: 12px; }
-                    .stats-value { font-size: 1.25rem; }
-                    
-                    /* Table optimization for mobile */
-                    table { display: block; overflow-x: auto; -webkit-overflow-scrolling: touch; }
-                    th, td { white-space: nowrap; font-size: 0.85rem; padding: 0.75rem 0.5rem !important; }
-                    .visible-count-btn { width: 100%; padding: 1rem; }
-                }
-
                 .spinner {
                     width: 40px;
                     height: 40px;

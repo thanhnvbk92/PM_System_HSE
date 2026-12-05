@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useRef } from 'react';
+﻿import React, { useEffect, useState, useRef } from 'react';
 import axios from 'axios';
 import { ArrowUpRight, ArrowDownLeft, Printer, ScanLine, X, Trash2, Camera, ClipboardList, User, Briefcase, FileText, UserCheck, Download, Search, Zap, Maximize, ShieldCheck, CheckCircle, Truck, Plus, Calendar } from 'lucide-react';
 import { useBarcodeScanner } from '../components/useBarcodeScanner';
@@ -995,6 +995,92 @@ const Transactions = () => {
         return matchesBatch && matchesSearch;
     });
 
+    // ---- Hiển thị danh sách ----
+    const L = (vi, en, ko) => (lang === 'vi' ? vi : lang === 'ko' ? (ko || en) : en);
+    const locale = lang === 'vi' ? 'vi-VN' : lang === 'ko' ? 'ko-KR' : 'en-US';
+    const fmtDate = (d) => (d ? new Date(d).toLocaleDateString(locale) : '—');
+    const fmtDateTime = (d) => (d ? new Date(d).toLocaleString(locale, { dateStyle: 'short', timeStyle: 'short' }) : '—');
+    const senderOf = (b) => b.sample_log.sender_name || (b.type === 'Import' ? b.related_person : b.person_in_charge) || '—';
+    const receiverOf = (b) => b.sample_log.receiver_name || (b.type === 'Import' ? b.person_in_charge : b.related_person) || '—';
+    const logSender = (log) => log.sender_name || (log.type === 'Import' ? log.related_person : log.person_in_charge) || '—';
+    const logReceiver = (log) => log.receiver_name || (log.type === 'Import' ? log.person_in_charge : log.related_person) || '—';
+
+    const TYPE_STYLE = { Import: ['#dcfce7', '#166534'], Export: ['#fee2e2', '#991b1b'], Scrap: ['#f1f5f9', '#475569'] };
+    const typePill = (type) => {
+        const [bg, fg] = TYPE_STYLE[type] || TYPE_STYLE.Export;
+        const label = type === 'Import' ? t('import') : type === 'Scrap' ? t('scrap') : t('export');
+        return <span className="ls-pill" style={{ background: bg, color: fg }}>{label}</span>;
+    };
+    const statusPill = (status) => {
+        const [bg, fg] = status === 'NG' ? ['#fee2e2', '#991b1b'] : (!status || status === 'OK') ? ['#dcfce7', '#166534'] : ['#e0e7ff', '#3730a3'];
+        return <span className="ls-pill" style={{ background: bg, color: fg }}>{status || 'OK'}</span>;
+    };
+
+    // Bấm mã phiếu: xem các thiết bị trong phiếu
+    const batchLink = (code, switchTab) => code ? (
+        <button type="button" className="ls-link" onClick={() => { setFilterBatchCode(code); if (switchTab) setActiveTab('items'); }}>{code}</button>
+    ) : <span className="ls-muted">—</span>;
+
+    const gateExitCell = (b) => (
+        <label className="ls-date-pick" title={L('Chọn ngày ra cổng', 'Set gate exit date', '출문일 선택')}>
+            <span style={{ color: b.gate_exit_date ? '#1e293b' : '#94a3b8', fontWeight: b.gate_exit_date ? 700 : 400 }}>{b.gate_exit_date ? fmtDate(b.gate_exit_date) : '—'}</span>
+            <Calendar size={14} color="#64748b" />
+            <input
+                type="date"
+                value={b.gate_exit_date ? b.gate_exit_date.split('T')[0] : ''}
+                onChange={e => handleUpdateExitDate(b.batch_code, e.target.value)}
+            />
+        </label>
+    );
+
+    // Minh chứng: Biên bản (mọi phiếu) và Giấy ra cổng (phiếu xuất); bấm icon để xem, dấu + để thêm ảnh
+    const evidenceGroup = (b, kind, label, Icon, colors) => {
+        const files = b.evidence_files.filter(f => f.evidence_type === kind);
+        return (
+            <span className="ls-evidence">
+                <span className="ls-muted" style={{ fontWeight: 700 }}>{label}</span>
+                {files.map((file, idx) => (
+                    <button key={idx} type="button" onClick={() => setSelectedEvidence(file)} title={`${label} ${idx + 1}`} style={{ background: colors[0], color: colors[1] }}>
+                        <Icon size={14} />
+                    </button>
+                ))}
+                <label title={`${L('Thêm ảnh', 'Add photo', '사진 추가')}: ${label}`}>
+                    <Plus size={14} />
+                    <input type="file" accept="image/*" style={{ display: 'none' }} onChange={e => handleUploadEvidence(b.batch_code, kind, e.target.files[0])} />
+                </label>
+            </span>
+        );
+    };
+    const evidenceCell = (b) => (
+        <span className="ls-evidence-cell">
+            {evidenceGroup(b, 'delivery', L('Biên bản', 'Handover', '인계서'), FileText, ['#e0e7ff', '#4338ca'])}
+            {b.type === 'Export' && evidenceGroup(b, 'gatepass', L('Ra cổng', 'Gate pass', '출문증'), Truck, ['#fef3c7', '#b45309'])}
+        </span>
+    );
+
+    const batchActions = (b, withText) => (
+        <div className="ls-actions" style={withText ? { gridTemplateColumns: `repeat(${(b.type === 'Export' ? 3 : 1) + (user?.role === 'admin' ? 1 : 0)}, 1fr)` } : undefined}>
+            <button type="button" className="ls-act" onClick={() => handlePrint(b.sample_log)} title={t('print_handover')}>
+                <Printer size={16} />{withText && L('Biên bản', 'Handover', '인계서')}
+            </button>
+            {b.type === 'Export' && (
+                <>
+                    <button type="button" className="ls-act" onClick={() => handlePrintGatePass(b.sample_log)} title={t('print_gatepass')} style={{ color: '#a16207' }}>
+                        <Truck size={16} />{withText && L('Ra cổng', 'Gate pass', '출문증')}
+                    </button>
+                    <button type="button" className="ls-act" onClick={() => handlePrintLGE(b.sample_log)} title={L('In phiếu LGE', 'Print LGE form', 'LGE 양식 인쇄')} style={{ color: '#be185d' }}>
+                        <FileText size={16} />{withText ? 'LGE' : <span>LGE</span>}
+                    </button>
+                </>
+            )}
+            {user?.role === 'admin' && (
+                <button type="button" className="ls-act" onClick={() => handleDeleteBatch(b.batch_code)} title={t('delete')} style={{ color: '#dc2626' }}>
+                    <Trash2 size={16} />{withText && t('delete')}
+                </button>
+            )}
+        </div>
+    );
+
     return (
         <div>
             <div className="top-bar">
@@ -1027,36 +1113,25 @@ const Transactions = () => {
                 </div>
             </div>
 
-            <div style={{ display: 'flex', gap: '1.25rem', alignItems: 'center', background: '#f8fafc', padding: '1rem', borderRadius: '12px', border: '1px solid #e2e8f0', marginBottom: '1.5rem' }}>
-                <div style={{ flex: 1, position: 'relative' }}>
-                    <Search size={18} style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', color: '#94a3b8' }} />
+            <div className="ls-toolbar" style={{ marginBottom: '1.25rem' }}>
+                <div className="search-input-wrapper">
+                    <Search size={20} className="search-icon" />
                     <input
                         type="text"
                         placeholder={t('search_placeholder') || 'Tìm kiếm phiếu, thiết bị...'}
                         value={searchTerm}
                         onChange={e => setSearchTerm(e.target.value)}
-                        className="input-field"
-                        style={{
-                            width: '100%',
-                            padding: '0.75rem 0.75rem 0.75rem 2.5rem',
-                            fontSize: '0.95rem',
-                            border: '1px solid #cbd5e1',
-                            background: 'white',
-                            borderRadius: '8px',
-                            boxShadow: 'none'
-                        }}
+                        className="search-input"
                     />
-                </div>
-                {(searchTerm || filterBatchCode) && (
-                    <div style={{ display: 'flex', gap: '1rem', alignItems: 'center' }}>
-                        <button onClick={() => { setSearchTerm(''); setFilterBatchCode(null); }} style={{ background: '#fee2e2', color: '#dc2626', border: 'none', padding: '0.5rem 1rem', borderRadius: '6px', fontSize: '0.85rem', fontWeight: 'bold', cursor: 'pointer' }}>
-                            ✕ {t('clear_filters') || 'Xóa lọc'}
+                    {(searchTerm || filterBatchCode) && (
+                        <button type="button" className="search-clear" onClick={() => { setSearchTerm(''); setFilterBatchCode(null); }} title={t('clear_filters')}>
+                            <X size={18} />
                         </button>
-                        <div style={{ fontSize: '0.9rem', color: '#64748b', fontWeight: '600', whiteSpace: 'nowrap', borderLeft: '3px solid #3b82f6', paddingLeft: '1rem' }}>
-                            📊 {t('results') || 'Kết quả'}: <span style={{ color: '#1e293b', fontSize: '1.1rem' }}>{activeTab === 'batches' ? filteredBatches.length : filteredLogs.length}</span>
-                        </div>
-                    </div>
-                )}
+                    )}
+                </div>
+                <div className="ls-result">
+                    <b>{activeTab === 'batches' ? filteredBatches.length : filteredLogs.length}</b> {activeTab === 'batches' ? L('phiếu', 'batches', '전표') : L('dòng', 'rows', '행')}
+                </div>
             </div>
 
             <div className="tabs" style={{ marginBottom: '1.5rem', display: 'flex', gap: '1rem', borderBottom: '1px solid #e2e8f0', paddingBottom: '0.5rem' }}>
@@ -1081,148 +1156,65 @@ const Transactions = () => {
             </div>
 
             {activeTab === 'batches' && (
-                <div className="glass-card">
-                    <h3>{t('batches_list')}</h3>
-                    <div style={{ overflowX: 'auto', paddingBottom: '1rem' }}>
-                        <table style={{ minWidth: '1200px' }}>
+                <div className="glass-card ls-card">
+                    <h3 style={{ margin: 0 }}>{t('batches_list')}</h3>
+                    <div className="ls-table-wrap ls-hide-mobile">
+                        <table className="ls-table">
                             <thead>
                                 <tr>
-                                    <th>{t('transaction_date')}</th>
-                                    <th>{t('gate_exit_date') || 'Ngày thực tế'}</th>
+                                    <th>{L('Ngày', 'Date', '일자')}</th>
+                                    <th>{t('gate_exit_date')}</th>
                                     <th>{t('batch_code')}</th>
-                                    <th>{t('import')}/{t('export')}</th>
-                                    <th>{t('handover_info')} ({t('sender')})</th>
-                                    <th>{t('receive_info')} ({t('receiver')})</th>
+                                    <th>{t('type')}</th>
+                                    <th>{t('sender')}</th>
+                                    <th>{t('receiver')}</th>
                                     <th>{t('purpose')}</th>
-                                    <th>{t('quantity')}</th>
-                                    <th style={{ textAlign: 'center' }}>{t('evidence')}</th>
-                                    <th>{t('actions')}</th>
+                                    <th className="num">{L('SL', 'Qty', '수량')}</th>
+                                    <th>{t('evidence')}</th>
+                                    <th className="ls-sticky">{t('actions')}</th>
                                 </tr>
                             </thead>
                             <tbody>
                                 {filteredBatches.map(b => (
                                     <tr key={b.batch_code || b.sample_log.id}>
-                                        <td>{new Date(b.transaction_date).toLocaleDateString('vi-VN')}</td>
-                                        <td>
-                                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: '130px' }}>
-                                                <span style={{ fontWeight: b.gate_exit_date ? 'bold' : 'normal', color: b.gate_exit_date ? '#1e293b' : '#94a3b8' }}>
-                                                    {b.gate_exit_date ? new Date(b.gate_exit_date).toLocaleDateString('vi-VN') : '---'}
-                                                </span>
-                                                <div style={{ position: 'relative', width: '24px', height: '24px', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#f1f5f9', borderRadius: '4px', cursor: 'pointer' }}>
-                                                    <Calendar size={14} color="#64748b" />
-                                                    <input
-                                                        type="date"
-                                                        style={{ position: 'absolute', opacity: 0, width: '100%', height: '100%', cursor: 'pointer' }}
-                                                        value={b.gate_exit_date ? b.gate_exit_date.split('T')[0] : ''}
-                                                        onChange={e => handleUpdateExitDate(b.batch_code, e.target.value)}
-                                                    />
-                                                </div>
-                                            </div>
-                                        </td>
-                                        <td>
-                                            {b.batch_code ? (
-                                                <strong
-                                                    style={{ color: '#10b981', cursor: 'pointer', textDecoration: 'underline' }}
-                                                    onClick={() => { setFilterBatchCode(b.batch_code); setActiveTab('items'); }}>
-                                                    {b.batch_code}
-                                                </strong>
-                                            ) : '---'}
-                                        </td>
-                                        <td>
-                                            <span style={{
-                                                padding: '0.25rem 0.5rem',
-                                                borderRadius: '4px',
-                                                background: b.type === 'Import' ? '#dcfce7' : (b.type === 'Scrap' ? '#f1f5f9' : '#fee2e2'),
-                                                color: b.type === 'Import' ? '#166534' : (b.type === 'Scrap' ? '#475569' : '#991b1b'),
-                                                fontWeight: 'bold'
-                                            }}>
-                                                {b.type === 'Import' ? t('import').toUpperCase() : (b.type === 'Scrap' ? t('scrap').toUpperCase() : t('export').toUpperCase())}
-                                            </span>
-                                        </td>
-                                        <td style={{ fontWeight: 600 }}>{b.sample_log.sender_name || (b.type === 'Import' ? b.related_person : b.person_in_charge) || '---'}</td>
-                                        <td style={{ fontWeight: 600 }}>{b.sample_log.receiver_name || (b.type === 'Import' ? b.person_in_charge : b.related_person) || '---'}</td>
-                                        <td>{b.purpose || '---'}</td>
-                                        <td><span className="badge" style={{ background: '#f1f5f9', color: '#475569' }}>{b.items_count} {t('items_count')}</span></td>
-                                        <td style={{ textAlign: 'center' }}>
-                                            <div style={{ display: 'flex', gap: '15px', justifyContent: 'center', alignItems: 'center' }}>
-                                                {/* Handover Evidence */}
-                                                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px' }}>
-                                                    <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                                                        <span style={{ fontSize: '10px', fontWeight: 'bold', color: '#64748b' }}>BIÊN BẢN</span>
-                                                        {b.evidence_files.some(f => f.evidence_type === 'delivery') && <CheckCircle size={10} color="#10b981" />}
-                                                    </div>
-                                                    <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', justifyContent: 'center', maxWidth: '100px' }}>
-                                                        {b.evidence_files.filter(f => f.evidence_type === 'delivery').map((file, idx) => (
-                                                            <button
-                                                                key={idx}
-                                                                onClick={() => setSelectedEvidence(file)}
-                                                                style={{ border: 'none', background: '#e0e7ff', color: '#4338ca', padding: '4px', borderRadius: '4px', cursor: 'pointer', display: 'flex' }}
-                                                                title={`Xem ảnh ${idx + 1}`}
-                                                            >
-                                                                <FileText size={16} />
-                                                            </button>
-                                                        ))}
-                                                        <label style={{ cursor: 'pointer', background: '#f1f5f9', width: '24px', height: '24px', borderRadius: '4px', display: 'flex', alignItems: 'center', justifyContent: 'center', border: '1px dashed #cbd5e1' }} title="Thêm ảnh Biên bản">
-                                                            <Plus size={14} color="#64748b" />
-                                                            <input type="file" accept="image/*" style={{ display: 'none' }} onChange={e => handleUploadEvidence(b.batch_code, 'delivery', e.target.files[0])} />
-                                                        </label>
-                                                    </div>
-                                                </div>
-
-                                                {/* GatePass Evidence (Only for Export) */}
-                                                {b.type === 'Export' && (
-                                                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px' }}>
-                                                        <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                                                            <span style={{ fontSize: '10px', fontWeight: 'bold', color: '#64748b' }}>RA CỔNG</span>
-                                                            {b.evidence_files.some(f => f.evidence_type === 'gatepass') && <CheckCircle size={10} color="#10b981" />}
-                                                        </div>
-                                                        <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', justifyContent: 'center', maxWidth: '100px' }}>
-                                                            {b.evidence_files.filter(f => f.evidence_type === 'gatepass').map((file, idx) => (
-                                                                <button
-                                                                    key={idx}
-                                                                    onClick={() => setSelectedEvidence(file)}
-                                                                    style={{ border: 'none', background: '#fef3c7', color: '#b45309', padding: '4px', borderRadius: '4px', cursor: 'pointer', display: 'flex' }}
-                                                                    title={`Xem ảnh ${idx + 1}`}
-                                                                >
-                                                                    <Truck size={16} />
-                                                                </button>
-                                                            ))}
-                                                            <label style={{ cursor: 'pointer', background: '#f1f5f9', width: '24px', height: '24px', borderRadius: '4px', display: 'flex', alignItems: 'center', justifyContent: 'center', border: '1px dashed #cbd5e1' }} title="Thêm ảnh Giấy ra cổng">
-                                                                <Plus size={14} color="#64748b" />
-                                                                <input type="file" accept="image/*" style={{ display: 'none' }} onChange={e => handleUploadEvidence(b.batch_code, 'gatepass', e.target.files[0])} />
-                                                            </label>
-                                                        </div>
-                                                    </div>
-                                                )}
-                                            </div>
-                                        </td>
-                                        <td>
-                                            <div style={{ display: 'flex', gap: '0.5rem', flexDirection: 'column' }}>
-                                                <button className="btn" onClick={() => handlePrint(b.sample_log)}>
-                                                    <Printer size={16} /> {t('print_handover')}
-                                                </button>
-                                                {b.type === 'Export' && (
-                                                    <>
-                                                        <button className="btn" onClick={() => handlePrintGatePass(b.sample_log)} style={{ backgroundColor: '#eab308', color: 'white', borderColor: '#ca8a04' }}>
-                                                            <Printer size={16} /> {t('print_gatepass')}
-                                                        </button>
-                                                        <button className="btn" onClick={() => handlePrintLGE(b.sample_log)} style={{ backgroundColor: '#be185d', color: 'white', borderColor: '#9d174d' }}>
-                                                            <Printer size={16} /> In phiếu LGE
-                                                        </button>
-                                                    </>
-                                                )}
-                                                {user?.role === 'admin' && (
-                                                    <button className="btn" onClick={() => handleDeleteBatch(b.batch_code)} style={{ backgroundColor: '#fee2e2', color: '#dc2626', borderColor: '#fecaca' }}>
-                                                        <Trash2 size={16} /> {t('delete') || 'Xóa'}
-                                                    </button>
-                                                )}
-                                            </div>
-                                        </td>
+                                        <td style={{ whiteSpace: 'nowrap' }}>{fmtDate(b.transaction_date)}</td>
+                                        <td>{gateExitCell(b)}</td>
+                                        <td>{batchLink(b.batch_code, true)}</td>
+                                        <td>{typePill(b.type)}</td>
+                                        <td className="ls-name" title={senderOf(b)}>{senderOf(b)}</td>
+                                        <td className="ls-name" title={receiverOf(b)}>{receiverOf(b)}</td>
+                                        <td className="ls-name" title={b.purpose || ''}>{b.purpose || <span className="ls-muted">—</span>}</td>
+                                        <td className="num"><b>{b.items_count}</b></td>
+                                        <td>{evidenceCell(b)}</td>
+                                        <td className="ls-sticky">{batchActions(b, false)}</td>
                                     </tr>
                                 ))}
                             </tbody>
                         </table>
                     </div>
+
+                    <div className="ls-cards">
+                        {filteredBatches.map(b => (
+                            <div key={b.batch_code || b.sample_log.id} className="ls-mcard">
+                                <div className="ls-mcard-head">
+                                    {batchLink(b.batch_code, true)}
+                                    {typePill(b.type)}
+                                </div>
+                                <div className="ls-mcard-meta">
+                                    <span>{fmtDate(b.transaction_date)}</span>
+                                    <span><b>{b.items_count}</b> {t('items_count')}</span>
+                                    <span>{senderOf(b)} → {receiverOf(b)}</span>
+                                    {b.purpose && <span className="ls-muted">{b.purpose}</span>}
+                                </div>
+                                <div className="ls-mcard-meta">
+                                    <span className="ls-muted">{t('gate_exit_date')}:</span> {gateExitCell(b)}
+                                </div>
+                                <div className="ls-mcard-meta">{evidenceCell(b)}</div>
+                                {batchActions(b, true)}
+                            </div>
+                        ))}
+                    </div>
+                    {filteredBatches.length === 0 && <div className="ls-empty">{t('no_transactions')}</div>}
                 </div>
             )}
 
@@ -1277,67 +1269,46 @@ const Transactions = () => {
                             })()}
                         </div>
                     )}
-                    <div style={{ overflowX: 'auto', paddingBottom: '1rem' }}>
-                        <table style={{ minWidth: '1200px' }}>
+                    <div className="ls-table-wrap ls-hide-mobile">
+                        <table className="ls-table">
                             <thead>
                                 <tr>
-                                    <th style={{ whiteSpace: 'nowrap' }}>{t('transaction_date')}</th>
-                                    <th style={{ whiteSpace: 'nowrap' }}>{t('batch_code')}</th>
-                                    <th style={{ whiteSpace: 'nowrap' }}>{t('type')}</th>
-                                    <th style={{ whiteSpace: 'nowrap' }}>{t('status')}</th>
+                                    <th>{t('transaction_date')}</th>
+                                    <th>{t('batch_code')}</th>
+                                    <th>{t('type')}</th>
                                     <th>{t('equipment')}</th>
-                                    <th style={{ whiteSpace: 'nowrap' }}>{t('quantity')}</th>
-                                    <th style={{ whiteSpace: 'nowrap' }}>{t('sender')}</th>
-                                    <th style={{ whiteSpace: 'nowrap' }}>{t('receiver')}</th>
+                                    <th>{L('Mã', 'Code', '코드')}</th>
+                                    <th>Part No</th>
+                                    <th>Serial</th>
+                                    <th>{t('status')}</th>
+                                    <th className="num">{L('SL', 'Qty', '수량')}</th>
+                                    <th>{t('sender')}</th>
+                                    <th>{t('receiver')}</th>
                                     <th>{t('purpose')}</th>
-                                    {user?.role === 'admin' && <th>{t('actions')}</th>}
+                                    {user?.role === 'admin' && <th className="ls-sticky">{t('actions')}</th>}
                                 </tr>
                             </thead>
                             <tbody>
                                 {filteredLogs.map(log => (
                                     <tr key={log.id}>
-                                        <td>{new Date(log.transaction_date).toLocaleString('vi-VN')}</td>
-                                        <td>
-                                            {log.batch_code ? (
-                                                <span
-                                                    style={{ color: '#10b981', cursor: 'pointer', textDecoration: 'underline', fontWeight: 'bold' }}
-                                                    onClick={() => { setFilterBatchCode(log.batch_code); }}>
-                                                    {log.batch_code}
-                                                </span>
-                                            ) : '---'}
+                                        <td style={{ whiteSpace: 'nowrap' }}>{fmtDateTime(log.transaction_date)}</td>
+                                        <td>{batchLink(log.batch_code, false)}</td>
+                                        <td>{typePill(log.type)}</td>
+                                        <td className="ls-name" title={log.equipment_name}>{log.equipment_name}</td>
+                                        <td className="ls-code">{log.equipment_code}</td>
+                                        <td className="ls-mono" title={log.part_no || ''}>{log.part_no || <span className="ls-muted">—</span>}</td>
+                                        <td className="ls-mono" title={log.serial_no || ''}>{log.serial_no || <span className="ls-muted">—</span>}</td>
+                                        <td>{statusPill(log.equipment_status)}</td>
+                                        <td className="num">
+                                            <b>{Number(log.quantity)}</b> <span className="ls-muted">{log.unit || 'ea'}</span>
+                                            {log.type === 'Scrap' && log.scrap_weight > 0 && <div className="ls-muted">({Number(log.scrap_weight)} {log.scrap_unit})</div>}
                                         </td>
-                                        <td>
-                                            <span style={{ color: log.type === 'Import' ? '#166534' : (log.type === 'Scrap' ? '#475569' : '#991b1b'), fontWeight: 'bold' }}>
-                                                {log.type === 'Import' ? t('import') : (log.type === 'Scrap' ? t('scrap') : t('export'))}
-                                            </span>
-                                        </td>
-                                        <td>
-                                            <span className="badge" style={{ background: log.equipment_status === 'OK' ? '#dcfce7' : '#fee2e2', color: log.equipment_status === 'OK' ? '#166534' : '#991b1b' }}>
-                                                {log.equipment_status || 'OK'}
-                                            </span>
-                                        </td>
-                                        <td>
-                                            <div style={{ fontWeight: '600' }}>{log.equipment_name}</div>
-                                            <div style={{ fontSize: '0.75rem', color: '#64748b' }}>
-                                                {t('code')}: <span style={{ color: '#1e293b', fontWeight: '500' }}>{log.equipment_code}</span>
-                                                {log.serial_no && <span> | S/N: <span style={{ color: '#2563eb', fontWeight: '500' }}>{log.serial_no}</span></span>}
-                                                {log.part_no && <span> | P/N: <span style={{ color: '#059669', fontWeight: '500' }}>{log.part_no}</span></span>}
-                                            </div>
-                                        </td>
-                                        <td>
-                                            <span style={{ fontWeight: 'bold' }}>{Number(log.quantity)} {log.unit || 'ea'}</span>
-                                            {log.type === 'Scrap' && log.scrap_weight > 0 && (
-                                                <div style={{ fontSize: '0.75rem', color: '#64748b' }}>
-                                                    ({Number(log.scrap_weight)} {log.scrap_unit})
-                                                </div>
-                                            )}
-                                        </td>
-                                        <td>{log.sender_name || (log.type === 'Import' ? (log.related_person || '---') : log.person_in_charge)}</td>
-                                        <td>{log.receiver_name || (log.type === 'Import' ? log.person_in_charge : (log.related_person || '---'))}</td>
-                                        <td>{log.purpose || '---'}</td>
+                                        <td className="ls-name">{logSender(log)}</td>
+                                        <td className="ls-name">{logReceiver(log)}</td>
+                                        <td className="ls-name" title={log.purpose || ''}>{log.purpose || <span className="ls-muted">—</span>}</td>
                                         {user?.role === 'admin' && (
-                                            <td>
-                                                <button onClick={() => handleDeleteLog(log.id)} style={{ background: '#fee2e2', color: '#dc2626', border: 'none', padding: '0.5rem', borderRadius: '4px', cursor: 'pointer' }}>
+                                            <td className="ls-sticky">
+                                                <button type="button" className="ls-act" onClick={() => handleDeleteLog(log.id)} title={t('delete')} style={{ color: '#dc2626' }}>
                                                     <Trash2 size={16} />
                                                 </button>
                                             </td>
@@ -1347,6 +1318,32 @@ const Transactions = () => {
                             </tbody>
                         </table>
                     </div>
+
+                    <div className="ls-cards">
+                        {filteredLogs.map(log => (
+                            <div key={log.id} className="ls-mcard">
+                                <div className="ls-mcard-head">
+                                    <span className="ls-code">{log.equipment_code}</span>
+                                    {typePill(log.type)}
+                                </div>
+                                <div className="ls-mcard-name">{log.equipment_name}</div>
+                                <div className="ls-muted ls-mono">P/N: {log.part_no || '—'} · S/N: {log.serial_no || '—'}</div>
+                                <div className="ls-mcard-meta">
+                                    {statusPill(log.equipment_status)}
+                                    <span><b>{Number(log.quantity)}</b> {log.unit || 'ea'}</span>
+                                    <span>{fmtDateTime(log.transaction_date)}</span>
+                                    {batchLink(log.batch_code, false)}
+                                    <span>{logSender(log)} → {logReceiver(log)}</span>
+                                </div>
+                                {user?.role === 'admin' && (
+                                    <button type="button" className="ls-act" onClick={() => handleDeleteLog(log.id)} style={{ color: '#dc2626', width: '100%' }}>
+                                        <Trash2 size={16} /> {t('delete')}
+                                    </button>
+                                )}
+                            </div>
+                        ))}
+                    </div>
+                    {filteredLogs.length === 0 && <div className="ls-empty">{t('no_transactions')}</div>}
                 </div>
             )}
 

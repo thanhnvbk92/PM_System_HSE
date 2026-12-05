@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useMemo } from 'react';
+﻿import React, { useEffect, useState, useMemo } from 'react';
 import axios from 'axios';
 import {
     Plus, Search, Warehouse, MapPin, Monitor, Printer, Camera, Download,
@@ -262,39 +262,37 @@ const SpareParts = () => {
                 </div>
             </div>
 
-            <div className="glass-card search-container" style={{ position: 'sticky', top: '0', zIndex: 10, boxShadow: '0 4px 20px rgba(0,0,0,0.05)', marginBottom: '2rem' }}>
-                <div className="search-header">
-                    <div className="search-main" style={{ flex: 1 }}>
-                        <div className="search-input-wrapper" style={{ background: '#f8fafc', borderRadius: '14px' }}>
-                            <Search size={20} className="search-icon" color="#64748b" />
-                            <input
-                                type="text"
-                                placeholder={lang === 'vi' ? "Tìm theo tên, mã linh kiện, part no..." : "Search by name, code, P/N..."}
-                                value={searchTerm}
-                                onChange={e => setSearchTerm(e.target.value)}
-                                className="search-input"
-                                style={{ background: 'transparent' }}
-                            />
-                        </div>
-                    </div>
-
-                    <div className="filter-dashboard" style={{ display: 'flex', gap: '0.75rem', alignItems: 'center' }}>
-                        <select
-                            value={columnFilters.category}
-                            onChange={e => setColumnFilters({ ...columnFilters, category: e.target.value })}
-                            className="filter-select glass-card"
-                            style={{ padding: '0.625rem 1rem', borderRadius: '12px', minWidth: '140px' }}
-                        >
-                            <option value="">Category: {t('all')}</option>
-                            {categories.map(c => <option key={c.id} value={c.name}>{c.name}</option>)}
-                        </select>
-
-                        {(searchTerm || columnFilters.category) && (
-                            <button className="btn" onClick={resetFilters} style={{ color: '#ef4444', padding: '0.5rem' }}>
-                                <X size={20} />
+            <div className="glass-card ls-card" style={{ marginBottom: '1.5rem' }}>
+                <div className="ls-toolbar">
+                    <div className="search-input-wrapper">
+                        <Search size={20} className="search-icon" />
+                        <input
+                            type="text"
+                            placeholder={lang === 'vi' ? "Tìm theo tên, mã linh kiện, part no..." : "Search by name, code, P/N..."}
+                            value={searchTerm}
+                            onChange={e => setSearchTerm(e.target.value)}
+                            className="search-input"
+                        />
+                        {searchTerm && (
+                            <button type="button" className="search-clear" onClick={() => setSearchTerm('')} title={t('clear_filters')}>
+                                <X size={18} />
                             </button>
                         )}
                     </div>
+                    <select
+                        value={columnFilters.category}
+                        onChange={e => setColumnFilters({ ...columnFilters, category: e.target.value })}
+                        className="filter-select"
+                        style={{ width: 'auto', minWidth: '180px', padding: '0.75rem' }}
+                    >
+                        <option value="">{lang === 'vi' ? 'Loại: Tất cả' : 'Category: All'}</option>
+                        {categories.map(c => <option key={c.id} value={c.name}>{c.name}</option>)}
+                    </select>
+                    {(searchTerm || columnFilters.category) && (
+                        <button type="button" className="clear-btn" onClick={resetFilters}>
+                            <X size={16} /> {t('clear_filters')}
+                        </button>
+                    )}
                 </div>
             </div>
 
@@ -353,54 +351,53 @@ const SpareParts = () => {
                     ))}
                 </div>
             ) : (
-                <div className="glass-card" style={{ padding: 0, overflow: 'hidden' }}>
-                    <table style={{ margin: 0 }}>
-                        <thead style={{ background: '#f8fafc' }}>
+                <div className="glass-card ls-card">
+                    <div className="ls-table-wrap" style={{ marginTop: 0 }}>
+                    <table className="ls-table">
+                        <thead>
                             <tr>
-                                <th style={{ padding: '1.25rem 1.5rem' }}>{t('image')}</th>
-                                <th>Mã / Part No</th>
-                                <th>Tên Linh Kiện</th>
-                                <th>Danh mục</th>
-                                <th>Tồn kho</th>
-                                <th>Trạng Thái</th>
-                                <th style={{ textAlign: 'right', paddingRight: '1.5rem' }}>Hành động</th>
+                                <th>{lang === 'vi' ? 'Tên linh kiện' : 'Part name'}</th>
+                                <th>{t('image')}</th>
+                                <th>{lang === 'vi' ? 'Mã' : 'Code'}</th>
+                                <th>Part No</th>
+                                <th>{lang === 'vi' ? 'Danh mục' : 'Category'}</th>
+                                <th className="num">{lang === 'vi' ? 'Tồn kho' : 'Stock'}</th>
+                                <th>{lang === 'vi' ? 'Trạng thái' : 'Status'}</th>
+                                <th className="ls-sticky" style={{ textAlign: 'right' }}>{lang === 'vi' ? 'Thao tác' : 'Actions'}</th>
                             </tr>
                         </thead>
                         <tbody>
                             {filteredItems.slice(0, visibleCount).map(item => (
                                 <tr key={item.id}>
-                                    <td style={{ padding: '0.75rem 1.5rem' }}>
-                                        <div style={{ width: '48px', height: '48px', borderRadius: '10px', overflow: 'hidden', background: '#f1f5f9' }}>
-                                            {item.image_url ? <img src={item.image_url} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : <Wrench size={20} color="#94a3b8" style={{ margin: '14px' }} />}
+                                    <td className="ls-name" title={item.name}>{item.name}</td>
+                                    <td>
+                                        <div style={{ width: 40, height: 40, borderRadius: 8, overflow: 'hidden', background: '#f1f5f9', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                                            {item.image_url ? <img src={item.image_url} alt="" loading="lazy" style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : <Wrench size={18} color="#94a3b8" />}
                                         </div>
                                     </td>
-                                    <td>
-                                        <div style={{ fontWeight: '700', color: '#1e293b' }}>{item.code}</div>
-                                        <div style={{ fontSize: '0.7rem', color: '#94a3b8' }}>{item.part_no}</div>
-                                    </td>
-                                    <td><div style={{ fontWeight: '600' }}>{item.name}</div></td>
-                                    <td><span style={{ fontSize: '0.85rem', color: '#6366f1', fontWeight: '600' }}>{item.category_name}</span></td>
-                                    <td>
-                                        <div style={{ display: 'flex', flexDirection: 'column' }}>
-                                            <span style={{ fontWeight: '800' }}>{Number(item.current_quantity).toFixed(2)}</span>
-                                            <span style={{ fontSize: '0.7rem', color: '#94a3b8' }}>min: {item.min_stock}</span>
-                                        </div>
+                                    <td className="ls-code">{item.code}</td>
+                                    <td className="ls-mono" title={item.part_no || ''}>{item.part_no || <span className="ls-muted">—</span>}</td>
+                                    <td className="ls-cat">{item.category_name || '—'}</td>
+                                    <td className="num">
+                                        <b>{Number(item.current_quantity)}</b> <span className="ls-muted">{item.unit || ''}</span>
+                                        <div className="ls-muted">min {Number(item.min_stock)}</div>
                                     </td>
                                     <td>
-                                        <span className="badge" style={{ backgroundColor: item.status === 'OK' ? '#dcfce7' : '#fee2e2', color: item.status === 'OK' ? '#166534' : '#991b1b' }}>
+                                        <span className="ls-pill" style={{ background: item.status === 'OK' ? '#dcfce7' : '#fee2e2', color: item.status === 'OK' ? '#166534' : '#991b1b' }}>
                                             {item.status}
                                         </span>
                                     </td>
-                                    <td style={{ textAlign: 'right', paddingRight: '1.5rem' }}>
-                                        <div style={{ display: 'flex', gap: '0.5rem', justifyContent: 'flex-end' }}>
-                                            <button className="btn btn-icon" onClick={() => handleEdit(item)}><Edit2 size={16} /></button>
-                                            <button className="btn btn-icon" style={{ color: '#ef4444' }} onClick={() => handleDelete(item.id)}><Trash2 size={16} /></button>
+                                    <td className="ls-sticky">
+                                        <div className="ls-actions" style={{ justifyContent: 'flex-end' }}>
+                                            <button type="button" className="ls-act" onClick={() => handleEdit(item)} title={t('edit')}><Edit2 size={16} /></button>
+                                            <button type="button" className="ls-act" style={{ color: '#ef4444' }} onClick={() => handleDelete(item.id)} title={t('delete')}><Trash2 size={16} /></button>
                                         </div>
                                     </td>
                                 </tr>
                             ))}
                         </tbody>
                     </table>
+                    </div>
                 </div>
             )}
 

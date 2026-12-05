@@ -6,26 +6,42 @@ const jwt = require('jsonwebtoken');
 const multer = require('multer');
 const path = require('path');
 const fs = require('fs');
+const crypto = require('crypto');
 const sharp = require('sharp');
 require('dotenv').config();
 
 const app = express();
-const SECRET_KEY = process.env.JWT_SECRET || 'pm_system_secret_key_2026';
+const SECRET_KEY = process.env.JWT_SECRET;
+if (!SECRET_KEY) {
+    console.error('Thiếu JWT_SECRET trong server/.env - server không thể chạy an toàn.');
+    process.exit(1);
+}
 app.use(cors({ origin: '*' }));
 app.use(express.json());
 
-// Thiáº¿t láº­p static route cho thÆ° má»¥c uploads
+// Thiết lập static route cho thư mục uploads
 app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
 
-// Cáº¥u hÃ¬nh Multer dÃ¹ng bá»™ nhá»› táº¡m Ä‘á»ƒ Sharp xá»­ lÃ½
-const upload = multer({ storage: multer.memoryStorage() });
+// Cấu hình Multer dùng bộ nhớ tạm để Sharp xử lý
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 15 * 1024 * 1024 } });
+
+// Nén, resize ảnh và lưu vào uploads/, trả về URL công khai
+const saveImage = async (buffer, prefix = '') => {
+    const fileName = `${prefix}${Date.now()}-${crypto.randomInt(1e9)}.jpg`;
+    const uploadPath = path.join(__dirname, 'uploads');
+    fs.mkdirSync(uploadPath, { recursive: true });
+    await sharp(buffer)
+        .resize(1200, 1200, { fit: 'inside', withoutEnlargement: true })
+        .toFormat('jpeg', { quality: 80 })
+        .toFile(path.join(uploadPath, fileName));
+    return `/uploads/${fileName}`;
+};
 
 const PORT = process.env.PORT || 5000;
-const ADMIN_KEY = 'admin123'; // ÄÆ¡n giáº£n cho báº£n demo
 const UNSIGNED_STATION_NAME = 'UnsignedStation';
 const UNSIGNED_JIG_NAME = 'UnsignedJig';
 
-// Káº¿t ná»‘i MySQL
+// Kết nối MySQL
 const pool = mysql.createPool({
     host: process.env.DB_HOST,
     user: process.env.DB_USER,
@@ -62,10 +78,23 @@ const restoreTransactionInventory = async (connection, transaction) => {
             'UPDATE equipment SET current_quantity = current_quantity + (? * ?) WHERE id = ?',
             [quantityDirection, transaction.quantity, transaction.equipment_id]
         );
-    } else {
-        const revertedAtHse = transaction.type === 'Export' ? 1 : 0;
+    } else if (!transaction.is_internal) {
+        // Phiếu nội bộ không đổi vị trí khi tạo, nên khi xóa cũng không hoàn tác vị trí
+        const revertedAtHse = transaction.type === 'Import' ? 0 : 1;
         await connection.query('UPDATE equipment SET is_at_hse = ? WHERE id = ?', [revertedAtHse, transaction.equipment_id]);
     }
+};
+
+// Mã phiếu theo ngày giờ địa phương của server, kiểm tra không trùng phiếu đã có
+const makeBatchCode = async (connection, prefix) => {
+    const d = new Date();
+    const dateStr = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
+    for (let i = 0; i < 10; i++) {
+        const code = `${prefix}-${dateStr}-${crypto.randomInt(1000, 10000)}`;
+        const [rows] = await connection.query('SELECT 1 FROM transactions WHERE batch_code = ? LIMIT 1', [code]);
+        if (rows.length === 0) return code;
+    }
+    throw new Error('Không tạo được mã phiếu, vui lòng thử lại');
 };
 const ensureUnsignedJigForStation = async (connection, stationId) => {
     const [rows] = await connection.query('SELECT id FROM jigs WHERE station_id = ? AND name = ? LIMIT 1', [stationId, UNSIGNED_JIG_NAME]);
@@ -86,32 +115,32 @@ const ensureUnsignedStationForLine = async (connection, lineId) => {
     await ensureUnsignedJigForStation(connection, stationId);
     return stationId;
 };
-// Middleware báº£o máº­t má»›i dÃ¹ng JWT
+// Middleware bảo mật mới dùng JWT
 const authMiddleware = async (req, res, next) => {
     const token = req.headers['authorization']?.split(' ')[1];
-    if (!token) return res.status(401).json({ error: 'Truy cáº­p bá»‹ tá»« chá»‘i' });
+    if (!token) return res.status(401).json({ error: 'Truy cập bị từ chối' });
 
     try {
         const verified = jwt.verify(token, SECRET_KEY);
         req.user = verified;
         next();
     } catch (err) {
-        console.error(`[AUTH] Lá»—i xÃ¡c thá»±c:`, err.name, err.message);
+        console.error(`[AUTH] Lỗi xác thực:`, err.name, err.message);
         if (err.name === 'TokenExpiredError') {
-            return res.status(401).json({ error: 'Token Ä‘Ã£ háº¿t háº¡n, vui lÃ²ng Ä‘Äƒng nháº­p láº¡i' });
+            return res.status(401).json({ error: 'Token đã hết hạn, vui lòng đăng nhập lại' });
         }
-        res.status(401).json({ error: 'PhiÃªn lÃ m viá»‡c khÃ´ng há»£p lá»‡ hoáº·c Ä‘Ã£ háº¿t háº¡n' });
+        res.status(401).json({ error: 'Phiên làm việc không hợp lệ hoặc đã hết hạn' });
     }
 };
 
 const adminOnly = (req, res, next) => {
     if (req.user.role !== 'admin') {
-        return res.status(403).json({ error: 'Quyá»n Admin má»›i Ä‘Æ°á»£c thá»±c hiá»‡n' });
+        return res.status(403).json({ error: 'Quyền Admin mới được thực hiện' });
     }
     next();
 };
 
-const adminAuth = [authMiddleware, adminOnly]; // TÆ°Æ¡ng thÃ­ch vá»›i cÃ¡c route cÅ©
+const adminAuth = [authMiddleware, adminOnly]; // Tương thích với các route cũ
 
 // --- API AUTH ---
 app.post('/api/auth/register', async (req, res) => {
@@ -122,7 +151,7 @@ app.post('/api/auth/register', async (req, res) => {
             'INSERT INTO users (username, password, full_name, employee_id, position, department, role, status) VALUES (?, ?, ?, ?, ?, ?, "user", "pending")',
             [username, hashedPassword, full_name, employee_id || '', position || '', department || '']
         );
-        res.json({ message: 'ÄÄƒng kÃ½ thÃ nh cÃ´ng, vui lÃ²ng chá» Admin phÃª duyá»‡t.' });
+        res.json({ message: 'Đăng ký thành công, vui lòng chờ Admin phê duyệt.' });
     } catch (e) {
         res.status(500).json({ error: e.message });
     }
@@ -130,34 +159,32 @@ app.post('/api/auth/register', async (req, res) => {
 
 app.post('/api/auth/login', async (req, res) => {
     const { username, password } = req.body;
-    console.log(`[AUTH] Thá»­ Ä‘Äƒng nháº­p: ${username}`);
+    console.log(`[AUTH] Thử đăng nhập: ${username}`);
     try {
         const [users] = await pool.query('SELECT * FROM users WHERE username = ?', [username]);
-        if (users.length === 0) {
-            console.log(`[AUTH] Tháº¥t báº¡i: KhÃ´ng tÃ¬m tháº¥y username ${username}`);
-            return res.status(401).json({ error: 'TÃ i khoáº£n khÃ´ng tá»“n táº¡i' });
-        }
-
         const user = users[0];
-        console.log(`[AUTH] TÃ¬m tháº¥y user: ${user.username}, Tráº¡ng thÃ¡i: ${user.status}`);
+        // Cùng một thông báo cho "không có user" và "sai mật khẩu" để không lộ username nào tồn tại
+        const validPass = user ? await bcrypt.compare(password || '', user.password) : false;
+        if (!validPass) {
+            console.log(`[AUTH] Thất bại: sai tài khoản hoặc mật khẩu (${username})`);
+            return res.status(401).json({ error: 'Sai tài khoản hoặc mật khẩu' });
+        }
 
         if (user.status !== 'approved') {
-            console.log(`[AUTH] Tháº¥t báº¡i: TÃ i khoáº£n chÆ°a Ä‘Æ°á»£c duyá»‡t`);
-            return res.status(403).json({ error: 'TÃ i khoáº£n Ä‘ang chá» duyá»‡t hoáº·c Ä‘Ã£ bá»‹ khÃ³a' });
+            console.log(`[AUTH] Thất bại: Tài khoản chưa được duyệt`);
+            return res.status(403).json({ error: 'Tài khoản đang chờ duyệt hoặc đã bị khóa' });
         }
-
-        const validPass = await bcrypt.compare(password, user.password);
-        console.log(`[AUTH] Kiá»ƒm tra máº­t kháº©u: ${validPass ? 'ÄÃºng' : 'Sai'}`);
-
-        if (!validPass) return res.status(401).json({ error: 'Máº­t kháº©u sai' });
 
         const token = jwt.sign({ id: user.id, username: user.username, role: user.role, employee_id: user.employee_id, position: user.position, department: user.department, full_name: user.full_name }, SECRET_KEY, { expiresIn: '1d' });
         res.json({ token, user: { id: user.id, username: user.username, role: user.role, full_name: user.full_name, employee_id: user.employee_id, position: user.position, department: user.department } });
     } catch (e) {
-        console.error(`[AUTH] Lá»—i há»‡ thá»‘ng:`, e.message);
+        console.error(`[AUTH] Lỗi hệ thống:`, e.message);
         res.status(500).json({ error: e.message });
     }
 });
+
+// Mọi API khai báo bên dưới đều yêu cầu đăng nhập (chỉ register/login ở trên là công khai)
+app.use('/api', authMiddleware);
 
 app.get('/api/admin/users', adminAuth, async (req, res) => {
     try {
@@ -169,7 +196,7 @@ app.get('/api/admin/users', adminAuth, async (req, res) => {
 app.put('/api/admin/users/:id/approve', adminAuth, async (req, res) => {
     try {
         await pool.query('UPDATE users SET status = "approved" WHERE id = ?', [req.params.id]);
-        res.json({ message: 'NgÆ°á»i dÃ¹ng Ä‘Ã£ Ä‘Æ°á»£c phÃª duyá»‡t' });
+        res.json({ message: 'Người dùng đã được phê duyệt' });
     } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
@@ -177,14 +204,14 @@ app.put('/api/admin/users/:id/role', adminAuth, async (req, res) => {
     const { role } = req.body;
     try {
         await pool.query('UPDATE users SET role = ? WHERE id = ?', [role, req.params.id]);
-        res.json({ message: 'Cáº­p nháº­t vai trÃ² thÃ nh cÃ´ng' });
+        res.json({ message: 'Cập nhật vai trò thành công' });
     } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
 app.delete('/api/admin/users/:id', adminAuth, async (req, res) => {
     try {
         await pool.query('DELETE FROM users WHERE id = ?', [req.params.id]);
-        res.json({ message: 'XÃ³a ngÆ°á»i dÃ¹ng thÃ nh cÃ´ng' });
+        res.json({ message: 'Xóa người dùng thành công' });
     } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
@@ -200,11 +227,11 @@ app.post('/api/auth/change-password', authMiddleware, async (req, res) => {
         if (users.length === 0) return res.status(404).json({ error: 'User not found' });
 
         const validPass = await bcrypt.compare(currentPassword, users[0].password);
-        if (!validPass) return res.status(400).json({ error: 'Máº­t kháº©u hiá»‡n táº¡i khÃ´ng Ä‘Ãºng' });
+        if (!validPass) return res.status(400).json({ error: 'Mật khẩu hiện tại không đúng' });
 
         const hashedNewPassword = await bcrypt.hash(newPassword, 10);
         await pool.query('UPDATE users SET password = ? WHERE id = ?', [hashedNewPassword, userId]);
-        res.json({ message: 'Máº­t kháº©u Ä‘Ã£ Ä‘Æ°á»£c thay Ä‘á»•i thÃ nh cÃ´ng' });
+        res.json({ message: 'Mật khẩu đã được thay đổi thành công' });
     } catch (e) {
         res.status(500).json({ error: e.message });
     }
@@ -216,21 +243,7 @@ app.post('/api/upload', authMiddleware, upload.single('image'), async (req, res)
         if (!req.file) {
             return res.status(400).json({ error: 'No file uploaded' });
         }
-
-        const fileName = `${Date.now()}-${Math.round(Math.random() * 1E9)}.jpg`;
-        const uploadPath = path.join(__dirname, 'uploads');
-        if (!fs.existsSync(uploadPath)) fs.mkdirSync(uploadPath, { recursive: true });
-
-        const outputPath = path.join(uploadPath, fileName);
-
-        // NÃ©n vÃ  resize áº£nh báº±ng Sharp trÆ°á»›c khi lÆ°u
-        await sharp(req.file.buffer)
-            .resize(1200, 1200, { fit: 'inside', withoutEnlargement: true })
-            .toFormat('jpeg', { quality: 80 })
-            .toFile(outputPath);
-
-        const imageUrl = `/uploads/${fileName}`;
-        res.json({ url: imageUrl });
+        res.json({ url: await saveImage(req.file.buffer) });
     } catch (e) {
         console.error('Upload Error:', e);
         res.status(500).json({ error: e.message });
@@ -249,7 +262,7 @@ app.get('/api/contacts', authMiddleware, async (req, res) => {
 
 app.post('/api/contacts', authMiddleware, async (req, res) => {
     const { name, position, department, company } = req.body;
-    console.log(`[CONTACTS] Thá»­ lÆ°u: ${name} (${company || 'No Company'})`);
+    console.log(`[CONTACTS] Thử lưu: ${name} (${company || 'No Company'})`);
     try {
         const [existing] = await pool.query('SELECT id FROM contacts WHERE name = ? AND (company = ? OR (? = \'\' AND company IS NULL))', [name, company || '', company || '']);
         if (existing.length > 0) {
@@ -262,15 +275,15 @@ app.post('/api/contacts', authMiddleware, async (req, res) => {
             'INSERT INTO contacts (name, position, department, company) VALUES (?, ?, ?, ?)',
             [name, position || '', department || '', company || '']
         );
-        console.log(`[CONTACTS] Insert thÃ nh cÃ´ng: ${result.insertId}`);
+        console.log(`[CONTACTS] Insert thành công: ${result.insertId}`);
         res.json({ id: result.insertId, message: 'Contact added' });
     } catch (e) {
-        console.error(`[CONTACTS] Lá»—i:`, e.message);
+        console.error(`[CONTACTS] Lỗi:`, e.message);
         res.status(500).json({ error: e.message });
     }
 });
 
-// 1. Lá»c & Láº¥y Location
+// 1. Lọc & Lấy Location
 app.get('/api/locations/lines', async (req, res) => {
     const [rows] = await pool.query('SELECT * FROM `lines`');
     res.json(rows);
@@ -304,13 +317,13 @@ app.get('/api/locations/jigs/:stationId', async (req, res) => {
 // 2. CRUD cho Lines (Admin only)
 app.post('/api/locations/lines', adminAuth, async (req, res) => {
     const { name } = req.body;
-    console.log(`[LINES] Thá»­ thÃªm: ${name}`);
+    console.log(`[LINES] Thử thêm: ${name}`);
     try {
         const [result] = await pool.query('INSERT INTO `lines` (name) VALUES (?)', [name]);
         await ensureUnsignedStationForLine(pool, result.insertId);
         res.json({ id: result.insertId, message: 'Line added' });
     } catch (e) {
-        console.error(`[LINES] Lá»—i thÃªm:`, e.message);
+        console.error(`[LINES] Lỗi thêm:`, e.message);
         res.status(500).json({ error: e.message });
     }
 });
@@ -333,13 +346,13 @@ app.delete('/api/locations/lines/:id', adminAuth, async (req, res) => {
 // 3. CRUD cho Stations (Admin only)
 app.post('/api/locations/stations', adminAuth, async (req, res) => {
     const { name, line_id } = req.body;
-    console.log(`[STATIONS] Thá»­ thÃªm: ${name} vÃ o Line: ${line_id}`);
+    console.log(`[STATIONS] Thử thêm: ${name} vào Line: ${line_id}`);
     try {
         const [result] = await pool.query('INSERT INTO stations (name, line_id) VALUES (?, ?)', [name, line_id]);
         await ensureUnsignedJigForStation(pool, result.insertId);
         res.json({ id: result.insertId, message: 'Station added' });
     } catch (e) {
-        console.error(`[STATIONS] Lá»—i thÃªm:`, e.message);
+        console.error(`[STATIONS] Lỗi thêm:`, e.message);
         res.status(500).json({ error: e.message });
     }
 });
@@ -362,12 +375,12 @@ app.delete('/api/locations/stations/:id', adminAuth, async (req, res) => {
 // 4. CRUD cho Jigs (Admin only)
 app.post('/api/locations/jigs', adminAuth, async (req, res) => {
     const { name, station_id, ip_address, gmes_name } = req.body;
-    console.log(`[JIGS] Thá»­ thÃªm: ${name} vÃ o Station: ${station_id}`);
+    console.log(`[JIGS] Thử thêm: ${name} vào Station: ${station_id}`);
     try {
         const [result] = await pool.query('INSERT INTO jigs (name, station_id, ip_address, gmes_name) VALUES (?, ?, ?, ?)', [name, station_id, ip_address || '', gmes_name || '']);
         res.json({ id: result.insertId, message: 'Jig added' });
     } catch (e) {
-        console.error(`[JIGS] Lá»—i thÃªm:`, e.message);
+        console.error(`[JIGS] Lỗi thêm:`, e.message);
         res.status(500).json({ error: e.message });
     }
 });
@@ -387,7 +400,7 @@ app.delete('/api/locations/jigs/:id', adminAuth, async (req, res) => {
     } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-// 4.5. Quáº£n lÃ½ Danh má»¥c (New)
+// 4.5. Quản lý Danh mục (New)
 app.get('/api/categories', async (req, res) => {
     try {
         const [rows] = await pool.query('SELECT * FROM categories ORDER BY name ASC');
@@ -418,7 +431,7 @@ app.delete('/api/categories/:id', adminAuth, async (req, res) => {
     } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-// 5. Quáº£n lÃ½ Thiáº¿t bá»‹
+// 5. Quản lý Thiết bị
 app.get('/api/equipment', async (req, res) => {
     const [rows] = await pool.query(`
         SELECT e.*, j.name as jig_name, s.name as station_name, l.name as line_name, c.name as category_name,
@@ -454,7 +467,7 @@ app.post('/api/equipment', async (req, res) => {
             );
             if (existing.length > 0) {
                 return res.status(409).json({
-                    error: 'Thiáº¿t bá»‹ Ä‘Ã£ tá»“n táº¡i (Duplicate PN/SN)',
+                    error: 'Thiết bị đã tồn tại (Duplicate PN/SN)',
                     existing: existing[0]
                 });
             }
@@ -484,7 +497,7 @@ app.put('/api/equipment/:id', async (req, res) => {
     } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-// 5.1 Quáº£n lÃ½ Spare Parts (Má»›i)
+// 5.1 Quản lý Spare Parts (Mới)
 app.get('/api/spare-parts', async (req, res) => {
     try {
         const [rows] = await pool.query(`
@@ -568,7 +581,7 @@ app.get('/api/calibrations/in-progress', async (req, res) => {
                   LOWER(COALESCE(t.purpose, '')) LIKE '%calibration%'
                   OR LOWER(COALESCE(t.purpose, '')) LIKE '%calib%'
                   OR LOWER(COALESCE(t.purpose, '')) LIKE '%hieu chuan%'
-                  OR LOWER(COALESCE(t.purpose, '')) LIKE '%hiá»‡u chuáº©n%'
+                  OR LOWER(COALESCE(t.purpose, '')) LIKE '%hiệu chuẩn%'
               )
               AND NOT EXISTS (
                   SELECT 1
@@ -599,20 +612,20 @@ app.post('/api/calibrations', async (req, res) => {
             'INSERT INTO calibrations (equipment_id, calibration_date, result, technician, certificate_number, notes, next_due_date) VALUES (?, ?, ?, ?, ?, ?, ?)',
             [equipment_id, calibration_date, result, technician, certificate_number, notes, next_due_date]
         );
-        // Cáº­p nháº­t ngÃ y hiá»‡u chuáº©n vÃ  tráº¡ng thÃ¡i trong báº£ng equipment
-        // LÆ°u Ã½: báº£ng equipment dÃ¹ng expiry_date thay vÃ¬ next_due_date
+        // Cập nhật ngày hiệu chuẩn và trạng thái trong bảng equipment
+        // Lưu ý: bảng equipment dùng expiry_date thay vì next_due_date
         await pool.query(
             'UPDATE equipment SET last_calibration = ?, expiry_date = ?, status = ? WHERE id = ?',
             [calibration_date, next_due_date, result === 'Passed' ? 'OK' : 'NG', equipment_id]
         );
-        res.json({ message: 'LÆ°u lá»‹ch sá»­ hiá»‡u chuáº©n thÃ nh cÃ´ng' });
+        res.json({ message: 'Lưu lịch sử hiệu chuẩn thành công' });
     } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
 app.post('/api/calibrations/bulk', async (req, res) => {
     const { equipment_ids, calibration_date, result, technician, certificate_number, notes, next_due_date } = req.body;
     if (!Array.isArray(equipment_ids) || equipment_ids.length === 0) {
-        return res.status(400).json({ error: 'Danh sÃ¡ch thiáº¿t bá»‹ khÃ´ng há»£p lá»‡' });
+        return res.status(400).json({ error: 'Danh sách thiết bị không hợp lệ' });
     }
 
     const connection = await pool.getConnection();
@@ -624,7 +637,7 @@ app.post('/api/calibrations/bulk', async (req, res) => {
                 'INSERT INTO calibrations (equipment_id, calibration_date, result, technician, certificate_number, notes, next_due_date) VALUES (?, ?, ?, ?, ?, ?, ?)',
                 [id, calibration_date, result, technician, certificate_number, notes, next_due_date]
             );
-            // Cáº­p nháº­t ngÃ y hiá»‡u chuáº©n vÃ  tráº¡ng thÃ¡i trong báº£ng equipment
+            // Cập nhật ngày hiệu chuẩn và trạng thái trong bảng equipment
             await connection.query(
                 'UPDATE equipment SET last_calibration = ?, expiry_date = ?, status = ? WHERE id = ?',
                 [calibration_date, next_due_date, result === 'Passed' ? 'OK' : 'NG', id]
@@ -632,7 +645,7 @@ app.post('/api/calibrations/bulk', async (req, res) => {
         }
 
         await connection.commit();
-        res.json({ message: `ÄÃ£ cáº­p nháº­t thÃ nh cÃ´ng ${equipment_ids.length} thiáº¿t bá»‹` });
+        res.json({ message: `Đã cập nhật thành công ${equipment_ids.length} thiết bị` });
     } catch (e) {
         await connection.rollback();
         res.status(500).json({ error: e.message });
@@ -641,7 +654,7 @@ app.post('/api/calibrations/bulk', async (req, res) => {
     }
 });
 
-app.delete('/api/equipment/:id', async (req, res) => {
+app.delete('/api/equipment/:id', adminOnly, async (req, res) => {
     try {
         await pool.query('DELETE FROM equipment WHERE id = ?', [req.params.id]);
         res.json({ message: 'Equipment deleted' });
@@ -658,7 +671,7 @@ app.get('/api/equipment/code/:code', async (req, res) => {
             LEFT JOIN \`lines\` l ON s.line_id = l.id 
             WHERE e.code = ? OR e.serial_no = ? OR e.part_no = ? OR e.name LIKE ?
         `, [req.params.code, req.params.code, req.params.code, `%${req.params.code}%`]);
-        if (rows.length === 0) return res.status(404).json({ error: 'KhÃ´ng tÃ¬m tháº¥y thiáº¿t bá»‹' });
+        if (rows.length === 0) return res.status(404).json({ error: 'Không tìm thấy thiết bị' });
         res.json(rows); // Return Array for Multiple Matches!
     } catch (e) {
         res.status(500).json({ error: e.message });
@@ -669,30 +682,43 @@ app.get('/api/equipment/code/:code', async (req, res) => {
 app.get('/api/transactions', async (req, res) => {
     try {
         const [rows] = await pool.query(`
-            SELECT t.*, e.name as equipment_name, e.code as equipment_code, e.serial_no, e.part_no, e.image_url, e.status as equipment_status 
-            FROM transactions t 
-            JOIN equipment e ON t.equipment_id = e.id 
+            SELECT t.*,
+                   COALESCE(e.name, sp.name) as equipment_name,
+                   COALESCE(e.code, sp.code) as equipment_code,
+                   e.serial_no,
+                   COALESCE(e.part_no, sp.part_no) as part_no,
+                   COALESCE(e.image_url, sp.image_url) as image_url,
+                   COALESCE(e.status, sp.status) as equipment_status
+            FROM transactions t
+            LEFT JOIN equipment e ON t.equipment_id = e.id
+            LEFT JOIN spare_parts sp ON t.spare_part_id = sp.id
             ORDER BY t.transaction_date DESC
         `);
 
-        // Láº¥y táº¥t cáº£ minh chá»©ng
+        // Lấy tất cả minh chứng
         const [evidence] = await pool.query(`
             SELECT ev.*, u.full_name as uploader_name 
             FROM transaction_evidence ev
             LEFT JOIN users u ON ev.uploaded_by = u.id
         `);
 
-        // Gáº¯n minh chá»©ng vÃ o transactions theo batch_code
+        // Gắn minh chứng vào transactions theo batch_code
+        const evidenceByBatch = new Map();
+        for (const ev of evidence) {
+            if (!evidenceByBatch.has(ev.batch_code)) evidenceByBatch.set(ev.batch_code, []);
+            evidenceByBatch.get(ev.batch_code).push(ev);
+        }
+
         const logsWithEvidence = rows.map(log => {
-            const batchEvidence = evidence.filter(ev => ev.batch_code === log.batch_code);
+            const batchEvidence = [...(evidenceByBatch.get(log.batch_code) || [])];
             
-            // Há»— trá»£ dá»¯ liá»‡u cÅ© (Legacy support)
+            // Hỗ trợ dữ liệu cũ (Legacy support)
             if (batchEvidence.length === 0) {
                 if (log.evidence_delivery_url) {
                     batchEvidence.push({
                         url: log.evidence_delivery_url,
                         evidence_type: 'delivery',
-                        uploader_name: 'Há»‡ thá»‘ng (CÅ©)',
+                        uploader_name: 'Hệ thống (Cũ)',
                         uploaded_at: log.transaction_date
                     });
                 }
@@ -700,7 +726,7 @@ app.get('/api/transactions', async (req, res) => {
                     batchEvidence.push({
                         url: log.evidence_gatepass_url,
                         evidence_type: 'gatepass',
-                        uploader_name: 'Há»‡ thá»‘ng (CÅ©)',
+                        uploader_name: 'Hệ thống (Cũ)',
                         uploaded_at: log.transaction_date
                     });
                 }
@@ -718,19 +744,19 @@ app.get('/api/transactions', async (req, res) => {
     }
 });
 
-// Cáº­p nháº­t ngÃ y ra cá»•ng/ngÃ y thá»±c hiá»‡n cho batch
+// Cập nhật ngày ra cổng/ngày thực hiện cho batch
 app.put('/api/transactions/batch/:batch_code/gate_exit_date', async (req, res) => {
     const { batch_code } = req.params;
     const { date } = req.body;
     try {
         await pool.query('UPDATE transactions SET gate_exit_date = ? WHERE batch_code = ?', [date, batch_code]);
-        res.json({ message: 'Cáº­p nháº­t ngÃ y thÃ nh cÃ´ng' });
+        res.json({ message: 'Cập nhật ngày thành công' });
     } catch (e) {
         res.status(500).json({ error: e.message });
     }
 });
 
-// Chá»‰nh sá»­a API POST: Nháº­n máº£ng thiáº¿t bá»‹ vÃ  validate logic
+// Chỉnh sửa API POST: Nhận mảng thiết bị và validate logic
 app.post('/api/transactions', async (req, res) => {
     // batch information
     const { type, person_in_charge, department, notes, related_person, purpose, sender_name, sender_position, sender_department, sender_company, receiver_name, receiver_position, receiver_department, receiver_company, items } = req.body;
@@ -739,20 +765,17 @@ app.post('/api/transactions', async (req, res) => {
     const equipList = Array.isArray(items) ? items : req.body.equipment_ids?.map(id => ({ id, quantity: 1, item_type: 'equipment' }));
 
     if (!equipList || equipList.length === 0) {
-        return res.status(400).json({ error: 'Vui lÃ²ng cung cáº¥p danh sÃ¡ch thiáº¿t bá»‹ cáº§n xá»­ lÃ½' });
+        return res.status(400).json({ error: 'Vui lòng cung cấp danh sách thiết bị cần xử lý' });
     }
 
     const isInternal = req.body.is_internal || false;
 
-    // Generate batch code
-    const dateStr = new Date().toISOString().slice(0, 10).replace(/-/g, '');
-    const rand = Math.floor(1000 + Math.random() * 9000);
-    let prefix = isInternal ? 'INT' : (type === 'Import' ? 'IMP' : (type === 'Scrap' ? 'SCR' : 'EXP'));
-    const batch_code = `${prefix}-${dateStr}-${rand}`;
+    const prefix = isInternal ? 'INT' : (type === 'Import' ? 'IMP' : (type === 'Scrap' ? 'SCR' : 'EXP'));
 
     const connection = await pool.getConnection();
     try {
         await connection.beginTransaction();
+        const batch_code = await makeBatchCode(connection, prefix);
 
         for (let item of equipList) {
             const item_id = item.id;
@@ -761,11 +784,11 @@ app.post('/api/transactions', async (req, res) => {
 
             if (itemType === 'spare_part') {
                 const [spRows] = await connection.query('SELECT current_quantity, unit FROM spare_parts WHERE id = ? FOR UPDATE', [item_id]);
-                if (spRows.length === 0) throw new Error(`Linh kiá»‡n ID ${item_id} khÃ´ng tá»“n táº¡i`);
+                if (spRows.length === 0) throw new Error(`Linh kiện ID ${item_id} không tồn tại`);
 
                 const spInfo = spRows[0];
                 if ((type === 'Export' || type === 'Scrap') && spInfo.current_quantity < transactQty) {
-                    throw new Error(`Linh kiá»‡n ID ${item_id} dÆ° khÃ´ng Ä‘á»§. CÃ³: ${spInfo.current_quantity}, Cáº§n: ${transactQty}`);
+                    throw new Error(`Linh kiện ID ${item_id} dư không đủ. Có: ${spInfo.current_quantity}, Cần: ${transactQty}`);
                 }
 
                 const quantityDirection = (type === 'Export' || type === 'Scrap') ? -1 : 1;
@@ -783,13 +806,13 @@ app.post('/api/transactions', async (req, res) => {
                 );
             } else {
                 const [eqRows] = await connection.query('SELECT status, is_at_hse, current_quantity, unit, is_bulk FROM equipment WHERE id = ? FOR UPDATE', [item_id]);
-                if (eqRows.length === 0) throw new Error(`Thiáº¿t bá»‹ cÃ³ ID ${item_id} khÃ´ng tá»“n táº¡i`);
+                if (eqRows.length === 0) throw new Error(`Thiết bị có ID ${item_id} không tồn tại`);
 
                 const eqInfo = eqRows[0];
 
                 if (eqInfo.is_bulk) {
                     if ((type === 'Export' || type === 'Scrap') && eqInfo.current_quantity < transactQty) {
-                        throw new Error(`Thiáº¿t bá»‹ (Bulk) ID ${item_id} dÆ° khÃ´ng Ä‘á»§. CÃ³: ${eqInfo.current_quantity}, Cáº§n: ${transactQty}`);
+                        throw new Error(`Thiết bị (Bulk) ID ${item_id} dư không đủ. Có: ${eqInfo.current_quantity}, Cần: ${transactQty}`);
                     }
                     const quantityDirection = (type === 'Export' || type === 'Scrap') ? -1 : 1;
                     await connection.query(
@@ -798,14 +821,15 @@ app.post('/api/transactions', async (req, res) => {
                     );
                 } else {
                     if (type === 'Export' && !isInternal && eqInfo.is_at_hse === 0) {
-                        throw new Error(`Lá»—i: Thiáº¿t bá»‹ ID ${item_id} Ä‘ang á»Ÿ ngoÃ i (Outside), khÃ´ng thá»ƒ xuáº¥t thÃªm`);
+                        throw new Error(`Lỗi: Thiết bị ID ${item_id} đang ở ngoài (Outside), không thể xuất thêm`);
                     }
                     if (type === 'Import' && eqInfo.is_at_hse === 1) {
-                        throw new Error(`Lá»—i: Thiáº¿t bá»‹ ID ${item_id} Ä‘ang trong kho (HSE), khÃ´ng thá»ƒ nháº­p thÃªm`);
+                        throw new Error(`Lỗi: Thiết bị ID ${item_id} đang trong kho (HSE), không thể nhập thêm`);
                     }
 
                     if (!isInternal) {
-                        let newAtHse = type === 'Export' ? 0 : 1;
+                        // Xuất và hủy (Scrap) đều làm thiết bị rời kho HSE
+                        const newAtHse = type === 'Import' ? 1 : 0;
                         await connection.query('UPDATE equipment SET is_at_hse = ? WHERE id = ?', [newAtHse, item_id]);
                     }
                 }
@@ -814,7 +838,7 @@ app.post('/api/transactions', async (req, res) => {
                     await connection.query('UPDATE equipment SET last_calibration = ?, expiry_date = ? WHERE id = ?', [item.last_calibration, item.expiry_date, item_id]);
                     await connection.query(
                         'INSERT INTO calibrations (equipment_id, calibration_date, result, technician, notes, next_due_date) VALUES (?, ?, ?, ?, ?, ?)',
-                        [item_id, item.last_calibration, 'Passed', person_in_charge || '', 'Cáº­p nháº­t tá»± Ä‘á»™ng khi nháº­p kho', item.expiry_date]
+                        [item_id, item.last_calibration, 'Passed', person_in_charge || '', 'Cập nhật tự động khi nhập kho', item.expiry_date]
                     );
                 }
 
@@ -829,7 +853,7 @@ app.post('/api/transactions', async (req, res) => {
         }
 
         await connection.commit();
-        res.json({ message: 'LÆ°u phiáº¿u giao dá»‹ch thÃ nh cÃ´ng!', batch_code });
+        res.json({ message: 'Lưu phiếu giao dịch thành công!', batch_code });
     } catch (e) {
         await connection.rollback();
         res.status(500).json({ error: e.message });
@@ -860,7 +884,7 @@ app.get('/api/lookup/code/:code', async (req, res) => {
         const combined = [...eqRows, ...spRows];
 
         if (combined.length === 0) {
-            return res.status(404).json({ error: 'KhÃ´ng tÃ¬m tháº¥y thiáº¿t bá»‹ hoáº·c linh kiá»‡n nÃ o' });
+            return res.status(404).json({ error: 'Không tìm thấy thiết bị hoặc linh kiện nào' });
         }
 
         res.json(combined);
@@ -875,19 +899,9 @@ app.post('/api/transactions/evidence', authMiddleware, upload.single('file'), as
     if (!req.file || !batch_code || !type) return res.status(400).json({ error: 'Missing file/batch/type' });
 
     try {
-        const fileName = `evidence-${Date.now()}-${Math.round(Math.random() * 1E9)}.jpg`;
-        const uploadPath = path.join(__dirname, 'uploads');
-        if (!fs.existsSync(uploadPath)) fs.mkdirSync(uploadPath, { recursive: true });
-        const outputPath = path.join(uploadPath, fileName);
+        const imageUrl = await saveImage(req.file.buffer, 'evidence-');
 
-        await sharp(req.file.buffer)
-            .resize(1200, 1200, { fit: 'inside', withoutEnlargement: true })
-            .toFormat('jpeg', { quality: 80 })
-            .toFile(outputPath);
-
-        const imageUrl = `/uploads/${fileName}`;
-        
-        // ChÃ¨n vÃ o báº£ng transaction_evidence
+        // Chèn vào bảng transaction_evidence
         await pool.query(
             'INSERT INTO transaction_evidence (batch_code, evidence_type, url, uploaded_by) VALUES (?, ?, ?, ?)',
             [batch_code, type, imageUrl, userId]
@@ -909,7 +923,7 @@ app.delete('/api/transactions/batch/:batch_code', authMiddleware, adminOnly, asy
 
         // 1. Get all transactions in this batch
         const [transactions] = await connection.query('SELECT * FROM transactions WHERE batch_code = ?', [batch_code]);
-        if (transactions.length === 0) throw new Error('KhÃ´ng tÃ¬m tháº¥y mÃ£ phiáº¿u nÃ y');
+        if (transactions.length === 0) throw new Error('Không tìm thấy mã phiếu này');
 
         // 2. Revert equipment or spare-part inventory for each transaction.
         for (const transaction of transactions) {
@@ -920,7 +934,7 @@ app.delete('/api/transactions/batch/:batch_code', authMiddleware, adminOnly, asy
         await connection.query('DELETE FROM transactions WHERE batch_code = ?', [batch_code]);
 
         await connection.commit();
-        res.json({ message: `ÄÃ£ xÃ³a phiáº¿u ${batch_code} vÃ  phá»¥c há»“i tráº¡ng thÃ¡i thiáº¿t bá»‹!` });
+        res.json({ message: `Đã xóa phiếu ${batch_code} và phục hồi trạng thái thiết bị!` });
     } catch (e) {
         await connection.rollback();
         res.status(500).json({ error: e.message });
@@ -937,7 +951,7 @@ app.delete('/api/transactions/:id', authMiddleware, adminOnly, async (req, res) 
 
         // 1. Get transaction
         const [tRows] = await connection.query('SELECT * FROM transactions WHERE id = ?', [id]);
-        if (tRows.length === 0) throw new Error('KhÃ´ng tÃ¬m tháº¥y lá»‹ch sá»­ nÃ y');
+        if (tRows.length === 0) throw new Error('Không tìm thấy lịch sử này');
         const t = tRows[0];
 
         // 2. Revert equipment or spare-part inventory.
@@ -947,7 +961,7 @@ app.delete('/api/transactions/:id', authMiddleware, adminOnly, async (req, res) 
         await connection.query('DELETE FROM transactions WHERE id = ?', [id]);
 
         await connection.commit();
-        res.json({ message: 'ÄÃ£ xÃ³a lá»‹ch sá»­ vÃ  phá»¥c há»“i tráº¡ng thÃ¡i thiáº¿t bá»‹!' });
+        res.json({ message: 'Đã xóa lịch sử và phục hồi trạng thái thiết bị!' });
     } catch (e) {
         await connection.rollback();
         res.status(500).json({ error: e.message });
@@ -1017,7 +1031,7 @@ app.post('/api/maintenance', authMiddleware, async (req, res) => {
             [equipment_id, type, date, reported_by, technician, description, result_status]
         );
 
-        // Tá»± Ä‘á»™ng cáº­p nháº­t tráº¡ng thÃ¡i thiáº¿t bá»‹ dá»±a trÃªn loáº¡i log
+        // Tự động cập nhật trạng thái thiết bị dựa trên loại log
         if (type === 'Damage') {
             await connection.query('UPDATE equipment SET status = "NG" WHERE id = ?', [equipment_id]);
         } else if (type === 'Repair' && result_status === 'OK') {
@@ -1025,13 +1039,19 @@ app.post('/api/maintenance', authMiddleware, async (req, res) => {
         }
 
         await connection.commit();
-        res.json({ message: 'ÄÃ£ lÆ°u lá»‹ch sá»­ báº£o trÃ¬ thÃ nh cÃ´ng!' });
+        res.json({ message: 'Đã lưu lịch sử bảo trì thành công!' });
     } catch (e) {
         await connection.rollback();
         res.status(500).json({ error: e.message });
     } finally {
         connection.release();
     }
+});
+
+// Lỗi từ middleware (vd: file upload quá 15MB) trả về JSON thay vì trang HTML
+app.use((err, req, res, next) => {
+    const status = err.code === 'LIMIT_FILE_SIZE' ? 413 : (err.status || 500);
+    res.status(status).json({ error: err.code === 'LIMIT_FILE_SIZE' ? 'File quá lớn (tối đa 15MB)' : err.message });
 });
 
 app.listen(PORT, () => console.log(`Server running on port ${PORT}`));

@@ -31,6 +31,19 @@ export const AuthProvider = ({ children }) => {
         delete axios.defaults.headers.common['Authorization'];
     };
 
+    // Token hết hạn/không hợp lệ: đăng xuất để PrivateRoute đưa về trang login
+    useEffect(() => {
+        const id = axios.interceptors.response.use(
+            res => res,
+            err => {
+                const url = err.config?.url || '';
+                if (err.response?.status === 401 && !url.includes('/api/auth/login')) logout();
+                return Promise.reject(err);
+            }
+        );
+        return () => axios.interceptors.response.eject(id);
+    }, []);
+
     return (
         <AuthContext.Provider value={{ user, login, logout, loading }}>
             {children}

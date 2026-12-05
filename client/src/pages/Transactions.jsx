@@ -225,7 +225,7 @@ const Transactions = () => {
                         (errorMessage) => { }
                     );
 
-                    // Láº¥y kháº£ nÄƒng cá»§a camera (Zoom, Flash)
+                    // Lấy khả năng của camera (Zoom, Flash)
                     const capabilities = html5QrCode.getRunningTrackCapabilities();
                     setCameraCapabilities(capabilities);
                     if (capabilities.zoom) {
@@ -233,7 +233,7 @@ const Transactions = () => {
                     }
                 } catch (err) {
                     console.error("Camera start error:", err);
-                    alert(`${t('camera_error') || 'Camera Error'}: ${err.message || err}\n\nLÆ¯U Ã: TrÃ¬nh duyá»‡t thÆ°á»ng cháº·n Camera trÃªn HTTP (khÃ´ng pháº£i localhost). Vui lÃ²ng dÃ¹ng HTTPS hoáº·c cáº¥u hÃ¬nh chrome://flags.`);
+                    alert(`${t('camera_error') || 'Camera Error'}: ${err.message || err}\n\nLƯU Ý: Trình duyệt thường chặn Camera trên HTTP (không phải localhost). Vui lòng dùng HTTPS hoặc cấu hình chrome://flags.`);
                     setScanning(false);
                 }
             };

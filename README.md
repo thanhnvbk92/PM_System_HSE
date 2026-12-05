@@ -53,7 +53,7 @@ A comprehensive Preventive Maintenance (PM) Management System designed for effic
      PORT=5000
      DB_HOST=localhost
      DB_USER=root
-     DB_PASSWORD=your_password
+     DB_PASS=your_password
      DB_NAME=pm_system
      JWT_SECRET=your_jwt_secret
      ```

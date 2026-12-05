@@ -398,6 +398,7 @@ const Calibrations = () => {
                                     <th style={{ width: '64px' }}>STT</th>
                                     <th>{t('eq_name')}</th>
                                     <th>{t('eq_code')}</th>
+                                    <th>Part No</th>
                                     <th>{lang === 'vi' ? 'Số Serial (S/N)' : 'Serial No.'}</th>
                                     <th>{t('last_calibration')}</th>
                                     <th>{t('next_calibration')}</th>
@@ -409,6 +410,7 @@ const Calibrations = () => {
                                     <th style={{ width: '64px', paddingLeft: '1.25rem' }}>STT</th>
                                     <th>{t('eq_name')}</th>
                                     <th>{t('eq_code')}</th>
+                                    <th>Part No</th>
                                     <th>{lang === 'vi' ? 'Kết quả' : 'Result'}</th>
                                     <th>{lang === 'vi' ? 'Người thực hiện' : 'Technician'}</th>
                                     <th>{lang === 'vi' ? 'Số GCN' : 'Cert No.'}</th>
@@ -437,9 +439,8 @@ const Calibrations = () => {
                                                 </div>
                                             )}
                                         </td>
-                                        <td>
-                                            <span className="ls-mono">{item.serial_no || '—'}</span>
-                                        </td>
+                                        <td className="ls-mono" title={item.part_no || ''}>{item.part_no || <span className="ls-muted">—</span>}</td>
+                                        <td className="ls-mono" title={item.serial_no || ''}>{item.serial_no || <span className="ls-muted">—</span>}</td>
                                         <td>{item.last_calibration ? new Date(item.last_calibration).toLocaleDateString(dateLocale) : t('none')}</td>
                                         <td>
                                             <span style={{ color: isOverdue ? '#e11d48' : '#ec4899', fontWeight: 'bold' }}>
@@ -466,7 +467,7 @@ const Calibrations = () => {
                                 );
                             }) : (
                                 <tr>
-                                    <td colSpan="9" style={{ textAlign: 'center', padding: '3rem', color: '#94a3b8' }}>
+                                    <td colSpan="10" style={{ textAlign: 'center', padding: '3rem', color: '#94a3b8' }}>
                                         <FileText size={48} style={{ opacity: 0.2, marginBottom: '1rem' }} /><br />
                                         {activeTab === 'overdue' ? 'Không có thiết bị quá hạn 👏' : t('no_calibrations')}
                                     </td>
@@ -478,6 +479,7 @@ const Calibrations = () => {
                                     <td style={{ paddingLeft: '1.25rem', color: '#64748b', fontWeight: '700' }}>{pageStart + index + 1}</td>
                                     <td className="ls-name" title={log.equipment_name}>{log.equipment_name}</td>
                                     <td className="ls-code">{log.equipment_code}</td>
+                                    <td className="ls-mono" title={log.part_no || ''}>{log.part_no || <span className="ls-muted">—</span>}</td>
                                     <td>
                                         <span className={`badge status-${log.result === 'Passed' ? 'available' : 'maintenance'}`}>
                                             {log.result === 'Passed' ? t('passed') : (log.result === 'Failed' ? t('failed') : t('needs_repair'))}
@@ -498,7 +500,7 @@ const Calibrations = () => {
                                 </tr>
                             )) : (
                                 <tr>
-                                    <td colSpan="8" style={{ textAlign: 'center', padding: '3rem', color: '#94a3b8' }}>
+                                    <td colSpan="9" style={{ textAlign: 'center', padding: '3rem', color: '#94a3b8' }}>
                                         <FileText size={48} style={{ opacity: 0.2, marginBottom: '1rem' }} /><br />
                                         {lang === 'vi' ? `Không có thiết bị nào được hiệu chuẩn vào ngày ${new Date(logDate).toLocaleDateString('vi-VN')}` : `No equipment calibrated on ${new Date(logDate).toLocaleDateString()}`}
                                     </td>

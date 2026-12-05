@@ -8,6 +8,7 @@ import { useLanguage } from '../context/LanguageContext';
 
 const Transactions = () => {
     const { user } = useAuth();
+    const [mineOpen, setMineOpen] = useState(false);
     const { t, lang } = useLanguage();
     const [logs, setLogs] = useState([]);
     const [showModal, setShowModal] = useState(false);
@@ -1081,11 +1082,20 @@ const Transactions = () => {
         </div>
     );
 
+    // Điện thoại: phần thông tin "của bạn" (đã điền sẵn) thu gọn thành 1 dòng; chưa có tên thì luôn mở để nhập
+    const mineClass = (isMine, name) => (isMine ? `trans-mine ${mineOpen || !name ? 'open' : ''}` : '');
+    const mineToggle = (name, position) => (
+        <button type="button" className="trans-mine-toggle" onClick={() => setMineOpen(o => !o)}>
+            <span>{name || '—'}{position ? ` · ${position}` : ''}</span>
+            <span style={{ color: '#6366f1', whiteSpace: 'nowrap' }}>{mineOpen ? (lang === 'vi' ? 'Thu gọn' : 'Hide') : (lang === 'vi' ? 'Sửa' : 'Edit')}</span>
+        </button>
+    );
+
     return (
         <div>
             <div className="top-bar">
                 <h1 className="page-title">{t('transactions')}</h1>
-                <div style={{ display: 'flex', gap: '0.5rem' }}>
+                <div className="trans-top-actions">
                     <button className="btn" onClick={handleExportCSV}>
                         <Download size={18} /> {t('export_csv')}
                     </button>
@@ -1413,7 +1423,7 @@ const Transactions = () => {
                                     </div>
                                     <div style={{ maxHeight: '200px', overflowY: 'auto' }}>
                                         {searchResults.map(eq => (
-                                            <div key={eq.code} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: 'white', padding: '0.75rem', borderRadius: '8px', marginBottom: '0.5rem', boxShadow: '0 1px 2px rgba(0,0,0,0.05)' }}>
+                                            <div key={eq.code} className="trans-result" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', background: 'white', padding: '0.75rem', borderRadius: '8px', marginBottom: '0.5rem', boxShadow: '0 1px 2px rgba(0,0,0,0.05)' }}>
                                                 <div style={{ display: 'flex', gap: '1rem', alignItems: 'center' }}>
                                                     {eq.image_url ? (
                                                         <img src={eq.image_url} alt="thumb" style={{ width: `48px`, height: '48px', objectFit: 'cover', borderRadius: '6px', border: '1px solid #e2e8f0' }} />
@@ -1423,7 +1433,7 @@ const Transactions = () => {
                                                     }
                                                     <div>
                                                         <strong>{eq.name}</strong> <span style={{ color: '#64748b', fontSize: '0.85rem' }}>[{eq.code}]</span>
-                                                        <div style={{ fontSize: '0.8rem', color: '#475569', marginTop: '0.25rem', display: 'flex', gap: '8px', alignItems: 'center' }}>
+                                                        <div style={{ fontSize: '0.8rem', color: '#475569', marginTop: '0.25rem', display: 'flex', flexWrap: 'wrap', gap: '4px 8px', alignItems: 'center' }}>
                                                             <span>P/N: {eq.part_no || '---'} | S/N: {eq.serial_no || '---'}</span>
                                                             <span className="badge" style={{ background: eq.status === 'OK' ? '#dcfce7' : '#fee2e2', color: eq.status === 'OK' ? '#166534' : '#991b1b' }}>{eq.status || 'OK'}</span>
                                                             {eq.is_at_hse ? (
@@ -1443,7 +1453,7 @@ const Transactions = () => {
                                 </div >
                             )}
 
-                            <div style={{ maxHeight: '350px', overflowY: 'auto', border: '1px solid #e2e8f0', borderRadius: '8px' }}>
+                            <div className="trans-scanned" style={{ maxHeight: '350px', overflowY: 'auto', border: '1px solid #e2e8f0', borderRadius: '8px' }}>
                                 <table style={{ margin: 0 }}>
                                     <thead style={{ position: 'sticky', top: 0, background: 'white', zIndex: 1 }}>
                                         <tr>
@@ -1587,9 +1597,9 @@ const Transactions = () => {
                             <h3 style={{ marginBottom: '1.5rem', display: 'flex', alignItems: 'center', gap: '0.5rem', color: '#1e293b' }}>
                                 <ClipboardList size={22} color="#3b82f6" /> {t('details_tab')} {form.type === 'Import' ? t('import') : t('export')}
                             </h3>
-                            <form onSubmit={handleBatchSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem', flex: 1 }}>
+                            <form id="trans-batch-form" onSubmit={handleBatchSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem', flex: 1 }}>
                                 {/* KHU VỰC NGƯỜI GIAO */}
-                                <div style={{ border: '1px solid #e2e8f0', padding: '1rem', borderRadius: '8px', background: form.type === 'Export' ? '#f1f5f9' : 'white' }}>
+                                <div className={mineClass(form.type !== 'Import', form.sender_name)} style={{ border: '1px solid #e2e8f0', padding: '1rem', borderRadius: '8px', background: form.type === 'Export' ? '#f1f5f9' : 'white' }}>
                                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
                                         <h4 style={{ margin: 0, color: '#3b82f6', display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.95rem' }}><User size={16} /> {t('handover_info')}</h4>
                                         {form.type === 'Import' && (
@@ -1600,6 +1610,7 @@ const Transactions = () => {
                                         )}
                                         {form.type === 'Export' && <span style={{ fontSize: '0.75rem', color: '#64748b' }}>({t('you')})</span>}
                                     </div>
+                                    {form.type !== 'Import' && mineToggle(form.sender_name, form.sender_position)}
                                     <div className="trans-form-grid">
                                         <div className="form-group" style={{ gridColumn: 'span 2' }}><label>{t('full_name')} / {t('unit')} ({t('required')})</label><input type="text" required value={form.sender_name} onChange={e => setForm({ ...form, sender_name: e.target.value, person_in_charge: form.type === 'Export' ? e.target.value : form.person_in_charge })} className="input-field" style={{ padding: '0.6rem' }} /></div>
                                         <div className="form-group"><label>{t('position')}</label><input type="text" value={form.sender_position} onChange={e => setForm({ ...form, sender_position: e.target.value })} className="input-field" style={{ padding: '0.6rem' }} /></div>
@@ -1609,7 +1620,7 @@ const Transactions = () => {
                                 </div>
 
                                 {/* KHU VỰC NGƯỜI NHẬN */}
-                                <div style={{ border: '1px solid #e2e8f0', padding: '1rem', borderRadius: '8px', background: form.type === 'Import' ? '#f1f5f9' : 'white' }}>
+                                <div className={mineClass(form.type === 'Import', form.receiver_name)} style={{ border: '1px solid #e2e8f0', padding: '1rem', borderRadius: '8px', background: form.type === 'Import' ? '#f1f5f9' : 'white' }}>
                                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
                                         <h4 style={{ margin: 0, color: '#ec4899', display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.95rem' }}><UserCheck size={16} /> {t('receive_info')}</h4>
                                         {form.type === 'Export' && (
@@ -1620,6 +1631,7 @@ const Transactions = () => {
                                         )}
                                         {form.type === 'Import' && <span style={{ fontSize: '0.75rem', color: '#64748b' }}>({t('you')})</span>}
                                     </div>
+                                    {form.type === 'Import' && mineToggle(form.receiver_name, form.receiver_position)}
                                     <div className="trans-form-grid">
                                         <div className="form-group" style={{ gridColumn: 'span 2' }}><label>{t('full_name')} / {t('unit')} ({t('required')})</label><input type="text" required value={form.receiver_name} onChange={e => setForm({ ...form, receiver_name: e.target.value, person_in_charge: form.type === 'Import' ? e.target.value : form.person_in_charge })} className="input-field" style={{ padding: '0.6rem' }} /></div>
                                         <div className="form-group"><label>{t('position')}</label><input type="text" value={form.receiver_position} onChange={e => setForm({ ...form, receiver_position: e.target.value })} className="input-field" style={{ padding: '0.6rem' }} /></div>
@@ -1654,11 +1666,19 @@ const Transactions = () => {
                                     </div>
                                 </div>
 
-                                <div style={{ display: 'flex', gap: '1rem', marginTop: 'auto' }}>
+                                <div className="trans-desktop-actions" style={{ display: 'flex', gap: '1rem', marginTop: 'auto' }}>
                                     <button type="button" className="btn" style={{ flex: 1 }} onClick={() => setShowModal(false)}>{t('cancel')}</button>
                                     <button type="submit" className="btn btn-primary" style={{ flex: 2 }}>{t('save_batch')} {form.type === 'Import' ? t('import') : t('export')}</button>
                                 </div>
                             </form>
+                        </div>
+
+                        {/* Điện thoại: thanh lưu luôn ở đáy màn hình, quét xong bấm lưu ngay */}
+                        <div className="trans-mobile-bar">
+                            <button type="button" className="btn" onClick={() => setShowModal(false)}>{t('cancel')}</button>
+                            <button type="submit" form="trans-batch-form" className="btn btn-primary" disabled={scannedItems.length === 0}>
+                                {t('save_batch')} {form.type === 'Import' ? t('import') : t('export')} ({scannedItems.length})
+                            </button>
                         </div>
                     </div>
                 </div>
@@ -1695,28 +1715,49 @@ const Transactions = () => {
                         max-height: 100vh;
                         border-radius: 0;
                     }
-                    .trans-modal-col-left { flex: none; width: 100%; order: 2; overflow-x: auto; }
-                    .trans-modal-col-right { flex: none; width: 100%; order: 1; padding: 1rem; }
-                    
+                    /* Quét mã lên đầu, thông tin phiếu xuống dưới */
+                    .trans-modal-col-left { flex: none; width: 100%; order: 1; }
+                    .trans-modal-col-right { flex: none; width: 100%; order: 2; padding: 1rem; }
+                    .trans-modal-col-left h2 { font-size: 1.2rem; margin: 0 2.5rem 0.75rem 0; }
+
                     .trans-form-grid { grid-template-columns: 1fr; }
-                    
+
                     .trans-modal-col-right h3 { font-size: 1.1rem; margin-bottom: 1rem!important; }
                     .form-group label { font-size: 0.75rem; }
                     .input-field { padding: 0.6rem; }
 
-                    /* Table adjustment in modal */
-                    .trans-modal-col-left table {
-                        display: block;
-                        width: 100%;
-                        overflow-x: auto;
-                        -webkit-overflow-scrolling: touch;
-                    }
-                    .trans-modal-col-left table th, .trans-modal-col-left table td {
-                        white-space: nowrap;
-                        font-size: 0.85rem;
-                        padding: 0.75rem 0.5rem;
-                    }
+                    /* Thiết bị đã quét: mỗi dòng thành một thẻ, không phải kéo ngang */
+                    .trans-scanned { max-height: none !important; border: none !important; }
+                    .trans-scanned table, .trans-scanned tbody { display: block; width: 100%; }
+                    .trans-scanned thead { display: none; }
+                    .trans-scanned tr { display: grid; grid-template-columns: 1fr auto; gap: 0.35rem 0.75rem; border: 1px solid #e2e8f0; border-radius: 10px; padding: 0.65rem; margin-bottom: 0.5rem; }
+                    .trans-scanned td { display: block; padding: 0 !important; border: none !important; white-space: normal; font-size: 0.9rem; }
+                    .trans-scanned td:nth-child(1) { grid-column: 1 / -1; overflow-wrap: anywhere; }
+                    .trans-scanned td:nth-child(3) { display: none; }
+                    .trans-scanned td:nth-child(4) { justify-self: end; align-self: end; }
+                    .trans-scanned td[colspan] { grid-column: 1 / -1; }
+                    .trans-scanned td .badge { align-self: flex-start; }
+
+                    .trans-result { flex-wrap: wrap; }
+                    .trans-result > button { width: 100%; }
+
+                    /* Thông tin của bạn đã điền sẵn: thu gọn, bấm để sửa */
+                    .trans-mine:not(.open) .trans-form-grid { display: none; }
+                    .trans-mine-toggle { display: flex !important; }
+
+                    .trans-desktop-actions { display: none !important; }
+                    .trans-mobile-bar { display: flex !important; order: 3; position: sticky; bottom: -1rem; margin: 0 -1rem -1rem; padding: 0.75rem 1rem calc(0.75rem + env(safe-area-inset-bottom)); background: #fff; border-top: 1px solid #e2e8f0; gap: 0.5rem; z-index: 3; }
+                    .trans-mobile-bar .btn { justify-content: center; padding: 0.85rem; }
+                    .trans-mobile-bar .btn-primary { flex: 1; }
+                    .trans-mobile-bar .btn:disabled { opacity: 0.5; }
+
+                    .trans-top-actions { display: grid !important; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; }
+                    .trans-top-actions .btn { justify-content: center; }
                 }
+                .trans-top-actions { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+                .trans-mobile-bar, .trans-mine-toggle { display: none; }
+                .trans-mine-toggle { width: 100%; align-items: center; justify-content: space-between; gap: 0.5rem; background: transparent; border: none; padding: 0; color: #334155; font-weight: 600; text-align: left; cursor: pointer; font-family: inherit; font-size: 0.9rem; }
+                .trans-mine.open .trans-mine-toggle { margin-bottom: 0.75rem; }
 
                 /* Custom Range Slider */
                 input[type=range] {

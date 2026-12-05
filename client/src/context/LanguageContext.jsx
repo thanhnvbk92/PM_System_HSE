@@ -1,4 +1,4 @@
-import React, { createContext, useState, useContext, useEffect } from 'react';
+﻿import React, { createContext, useState, useContext, useEffect } from 'react';
 
 const LanguageContext = createContext();
 
@@ -253,6 +253,7 @@ const translations = {
         category_list: "Danh sách loại",
         remember_username: "Ghi nhớ tên đăng nhập",
         assign_location: "Cập nhật vị trí",
+        repairs: "Gửi sửa chữa",
         save_error: "Lưu thất bại, vui lòng thử lại",
         error_loading_history: "Không tải được lịch sử",
         refresh: "Làm mới",
@@ -528,6 +529,7 @@ const translations = {
         category_list: "Category List",
         remember_username: "Remember username",
         assign_location: "Assign Location",
+        repairs: "Repairs",
         save: "Save",
         scan_import: "SCAN TO IMPORT",
         save_error: "Save failed, please try again",
@@ -794,6 +796,7 @@ const translations = {
         category_list: "분류 목록",
         remember_username: "사용자 이름 기억",
         assign_location: "위치 지정",
+        repairs: "수리 발송",
         save: "저장",
         account_info: "계정 정보",
         change_password: "비밀번호 변경",

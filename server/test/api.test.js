@@ -207,6 +207,86 @@ test('Tra mã quét dạng "PartNo Serial" (tem DMM) ra đúng thiết bị', as
     assert.deepEqual(r.body.map(x => x.id), [id]);
 });
 
+test('Gửi sửa chữa: tạo phiếu, nhận về từng phần, không nhận quá số đã gửi', async () => {
+    assert.equal((await api('POST', '/api/repairs', { items: [{ name: '  ' }] })).status, 400);
+    assert.equal((await api('POST', '/api/repairs', { items: [{ name: 'Tay gắp', quantity: 0 }] })).status, 400);
+
+    const created = await api('POST', '/api/repairs', {
+        vendor: 'Xưởng cơ khí A', sent_date: '2026-12-01',
+        items: [{ name: 'Tay gắp', quantity: 10, unit: 'ea', issue: 'Gãy ngàm' }, { name: 'Đầu hút', quantity: 2 }]
+    });
+    assert.equal(created.status, 200, JSON.stringify(created.body));
+    assert.match(created.body.code, /^RP-\d{8}-\d{4}$/);
+
+    const find = async () => (await api('GET', '/api/repairs')).body.find(o => o.id === created.body.id);
+    const [gap, hut] = (await find()).items;
+
+    assert.equal((await api('POST', `/api/repairs/items/${gap.id}/receive`, { quantity: 6, result: 'Đã sửa xong' })).body.remaining, 4);
+    assert.equal((await api('POST', `/api/repairs/items/${gap.id}/receive`, { quantity: 5 })).status, 400);
+    assert.equal((await api('POST', `/api/repairs/items/${gap.id}/receive`, { quantity: 0 })).status, 400);
+    assert.equal((await api('POST', '/api/repairs/items/999999/receive', { quantity: 1 })).status, 404);
+
+    const after = (await find()).items;
+    assert.equal(Number(after[0].received_quantity), 6);
+    assert.equal(after[0].result, 'Đã sửa xong');
+    assert.equal(Number(after[1].received_quantity), 0);
+
+    // Đã có món nhận về thì không xóa phiếu; phiếu chưa nhận gì thì xóa được
+    assert.equal((await api('DELETE', `/api/repairs/${created.body.id}`)).status, 400);
+    const other = await api('POST', '/api/repairs', { items: [{ name: 'Kìm', quantity: 1 }] });
+    assert.equal((await api('DELETE', `/api/repairs/${other.body.id}`)).status, 200);
+    assert.equal((await db.query('SELECT COUNT(*) AS n FROM repair_items WHERE order_id = ?', [other.body.id]))[0][0].n, 0);
+    assert.ok(hut);
+});
+
+test('Gửi sửa chữa chung thiết bị + đồ không mã: tự xuất kho, nhận về tự nhập kho, xóa phiếu trả lại kho', async () => {
+    const eqId = await newEquipment();
+    const out = await newEquipment();
+    assert.equal((await move('Export', [{ id: out, quantity: 1 }])).status, 200);
+
+    // Thiết bị không ở HSE: không tạo được phiếu, không có gì thay đổi
+    const bad = await api('POST', '/api/repairs', { items: [{ equipment_id: out }, { name: 'Kìm', quantity: 1 }] });
+    assert.equal(bad.status, 500);
+    assert.match(bad.body.error, /đang ở ngoài/);
+    assert.equal((await api('POST', '/api/repairs', { items: [{ equipment_id: eqId }, { equipment_id: eqId }] })).status, 400);
+
+    const created = await api('POST', '/api/repairs', {
+        vendor: 'Hãng X', items: [{ equipment_id: eqId, quantity: 5, issue: 'Không lên nguồn' }, { name: 'Tay gắp', quantity: 3 }]
+    });
+    assert.equal(created.status, 200, JSON.stringify(created.body));
+    assert.match(created.body.export_batch_code, /^EXP-/);
+    assert.equal((await equipment(eqId)).is_at_hse, 0);
+    const [[exp]] = await db.query('SELECT purpose, receiver_company FROM transactions WHERE batch_code = ?', [created.body.export_batch_code]);
+    assert.equal(exp.purpose, `Gửi sửa chữa ${created.body.code}`);
+    assert.equal(exp.receiver_company, 'Hãng X');
+
+    const order = (await api('GET', '/api/repairs')).body.find(o => o.id === created.body.id);
+    const eqLine = order.items.find(i => i.equipment_id === eqId);
+    assert.equal(Number(eqLine.quantity), 1); // thiết bị đơn lẻ luôn là 1
+    assert.equal(eqLine.name, 'Test thiết bị');
+    assert.ok(eqLine.equipment_code);
+
+    // Xóa phiếu chưa nhận gì: thiết bị về lại kho, phiếu Xuất bị xóa
+    assert.equal((await api('DELETE', `/api/repairs/${created.body.id}`)).status, 200);
+    assert.equal((await equipment(eqId)).is_at_hse, 1);
+    assert.equal((await db.query('SELECT COUNT(*) AS n FROM transactions WHERE batch_code = ?', [created.body.export_batch_code]))[0][0].n, 0);
+
+    // Gửi lại rồi nhận về: tạo phiếu Nhập, thiết bị về kho
+    const again = await api('POST', '/api/repairs', { items: [{ equipment_id: eqId }] });
+    const line = (await api('GET', '/api/repairs')).body.find(o => o.id === again.body.id).items[0];
+    assert.equal((await api('POST', `/api/repairs/items/${line.id}/receive`, { quantity: 1, result: 'Đã sửa xong' })).status, 200);
+    assert.equal((await equipment(eqId)).is_at_hse, 1);
+    const [[imp]] = await db.query("SELECT COUNT(*) AS n FROM transactions WHERE equipment_id = ? AND type = 'Import' AND purpose = ?", [eqId, `Nhận về từ sửa chữa ${again.body.code}`]);
+    assert.equal(imp.n, 1);
+
+    // Đã nhập kho ở trang Nhập/Xuất trước: nhận về chỉ đánh dấu, không nhập lần 2
+    const third = await api('POST', '/api/repairs', { items: [{ equipment_id: eqId }] });
+    assert.equal((await move('Import', [{ id: eqId, quantity: 1 }])).status, 200);
+    const line3 = (await api('GET', '/api/repairs')).body.find(o => o.id === third.body.id).items[0];
+    assert.equal((await api('POST', `/api/repairs/items/${line3.id}/receive`, { quantity: 1 })).status, 200);
+    assert.equal((await equipment(eqId)).is_at_hse, 1);
+});
+
 test('Lỗi SQL không lộ chi tiết DB', async () => {
     const code = `DUP-${Date.now()}`;
     await newEquipment({ code });

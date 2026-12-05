@@ -31,6 +31,7 @@ import Equipment from './pages/Equipment';
 import Transactions from './pages/Transactions';
 import Calibrations from './pages/Calibrations';
 import AssignLocation from './pages/AssignLocation';
+import Repairs from './pages/Repairs';
 import LocationManager from './pages/LocationManager';
 import UserManagement from './pages/UserManagement';
 import CategoryManager from './pages/CategoryManager';
@@ -310,6 +311,7 @@ const MainLayout = ({ children }) => {
                         <SidebarItem to="/transactions" icon={ArrowLeftRight} labelKey="transactions" isSubItem />
                         <SidebarItem to="/calibrations" icon={ShieldCheck} labelKey="calibrations" isSubItem />
                         <SidebarItem to="/assign-location" icon={MapPinned} labelKey="assign_location" isSubItem />
+                        <SidebarItem to="/repairs" icon={Wrench} labelKey="repairs" isSubItem />
                     </SidebarGroup>
 
                     <SidebarGroup labelKey="spare_parts" icon={Wrench}>
@@ -462,6 +464,7 @@ const App = () => {
                     <Route path="/spare-parts" element={<PrivateRoute><MainLayout><SpareParts /></MainLayout></PrivateRoute>} />
                     <Route path="/calibrations" element={<PrivateRoute><MainLayout><Calibrations /></MainLayout></PrivateRoute>} />
                     <Route path="/assign-location" element={<PrivateRoute><MainLayout><AssignLocation /></MainLayout></PrivateRoute>} />
+                    <Route path="/repairs" element={<PrivateRoute><MainLayout><Repairs /></MainLayout></PrivateRoute>} />
 
                     <Route path="/locations" element={<PrivateRoute adminOnly={true}><MainLayout><LocationManager /></MainLayout></PrivateRoute>} />
                     <Route path="/categories" element={<PrivateRoute adminOnly={true}><MainLayout><CategoryManager /></MainLayout></PrivateRoute>} />

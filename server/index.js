@@ -92,12 +92,12 @@ const restoreTransactionInventory = async (connection, transaction) => {
 };
 
 // Mã phiếu theo ngày giờ địa phương của server, kiểm tra không trùng phiếu đã có
-const makeBatchCode = async (connection, prefix) => {
+const makeBatchCode = async (connection, prefix, table = 'transactions', column = 'batch_code') => {
     const d = new Date();
     const dateStr = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
     for (let i = 0; i < 10; i++) {
         const code = `${prefix}-${dateStr}-${crypto.randomInt(1000, 10000)}`;
-        const [rows] = await connection.query('SELECT 1 FROM transactions WHERE batch_code = ? LIMIT 1', [code]);
+        const [rows] = await connection.query(`SELECT 1 FROM ${table} WHERE ${column} = ? LIMIT 1`, [code]);
         if (rows.length === 0) return code;
     }
     throw new Error('Không tạo được mã phiếu, vui lòng thử lại');
@@ -170,6 +170,8 @@ const sendError = (res, e, status = 500) => {
     }
     res.status(status).json({ error: e.message });
 };
+
+const badRequest = (message) => Object.assign(new Error(message), { status: 400 });
 
 // Chống dò mật khẩu: sau 5 lần sai liên tiếp (cùng IP + username) khóa đăng nhập 15 phút.
 // shortcut: lưu trong RAM của 1 process - restart server là reset; đủ cho 1 server nội bộ.
@@ -667,7 +669,7 @@ app.delete('/api/spare-parts/:id', adminAuth, async (req, res) => {
 app.get('/api/calibrations/history/all', authMiddleware, async (req, res) => {
     try {
         const [rows] = await pool.query(`
-            SELECT c.*, e.code as equipment_code, e.name as equipment_name, e.serial_no 
+            SELECT c.*, e.code as equipment_code, e.name as equipment_name, e.serial_no, e.part_no
             FROM calibrations c
             JOIN equipment e ON c.equipment_id = e.id
             ORDER BY c.calibration_date DESC
@@ -887,106 +889,112 @@ app.put('/api/transactions/batch/:batch_code/gate_exit_date', async (req, res) =
 });
 
 // Chỉnh sửa API POST: Nhận mảng thiết bị và validate logic
-app.post('/api/transactions', async (req, res) => {
+// Tạo một phiếu Nhập/Xuất/Hủy trong transaction đang mở; trả về mã phiếu. Lỗi nghiệp vụ thì throw.
+// Dùng cho trang Nhập/Xuất và cho phần thiết bị trong phiếu gửi sửa chữa.
+const createTransactionBatch = async (connection, body) => {
     // batch information
-    const { type, person_in_charge, department, notes, related_person, purpose, sender_name, sender_position, sender_department, sender_company, receiver_name, receiver_position, receiver_department, receiver_company, items } = req.body;
+    const { type, person_in_charge, department, notes, related_person, purpose, sender_name, sender_position, sender_department, sender_company, receiver_name, receiver_position, receiver_department, receiver_company, items } = body;
 
     // items is array of { id, quantity, is_bulk, item_type, unit, scrap_weight, scrap_unit, last_calibration, expiry_date }
-    const equipList = Array.isArray(items) ? items : req.body.equipment_ids?.map(id => ({ id, quantity: 1, item_type: 'equipment' }));
+    const equipList = Array.isArray(items) ? items : body.equipment_ids?.map(id => ({ id, quantity: 1, item_type: 'equipment' }));
 
     if (!equipList || equipList.length === 0) {
-        return res.status(400).json({ error: 'Vui lòng cung cấp danh sách thiết bị cần xử lý' });
+        throw badRequest('Vui lòng cung cấp danh sách thiết bị cần xử lý');
     }
 
-    const isInternal = req.body.is_internal || false;
+    const isInternal = body.is_internal || false;
 
     const prefix = isInternal ? 'INT' : (type === 'Import' ? 'IMP' : (type === 'Scrap' ? 'SCR' : 'EXP'));
 
+    const batch_code = await makeBatchCode(connection, prefix);
+
+    for (let item of equipList) {
+        const item_id = item.id;
+        const transactQty = parseFloat(item.quantity) || parseFloat(body.quantity) || 1;
+        const itemType = item.item_type || 'equipment';
+
+        if (itemType === 'spare_part') {
+            const [spRows] = await connection.query('SELECT current_quantity, unit FROM spare_parts WHERE id = ? FOR UPDATE', [item_id]);
+            if (spRows.length === 0) throw new Error(`Linh kiện ID ${item_id} không tồn tại`);
+
+            const spInfo = spRows[0];
+            if ((type === 'Export' || type === 'Scrap') && spInfo.current_quantity < transactQty) {
+                throw new Error(`Linh kiện ID ${item_id} dư không đủ. Có: ${spInfo.current_quantity}, Cần: ${transactQty}`);
+            }
+
+            const quantityDirection = (type === 'Export' || type === 'Scrap') ? -1 : 1;
+            await connection.query(
+                'UPDATE spare_parts SET current_quantity = current_quantity + (? * ?) WHERE id = ?',
+                [quantityDirection, transactQty, item_id]
+            );
+
+            await connection.query(
+                'INSERT INTO transactions (spare_part_id, type, quantity, unit, person_in_charge, department, notes, related_person, batch_code, purpose, sender_name, sender_position, sender_department, sender_company, receiver_name, receiver_position, receiver_department, receiver_company, scrap_weight, scrap_unit, is_internal) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                [item_id, type, transactQty, item.unit || spInfo.unit || 'ea', person_in_charge || '', department || '', notes || '', related_person || '', batch_code, purpose || '',
+                    sender_name || '', sender_position || '', sender_department || '', sender_company || '',
+                    receiver_name || '', receiver_position || '', receiver_department || '', receiver_company || '',
+                    item.scrap_weight || 0, item.scrap_unit || 'kg', isInternal]
+            );
+        } else {
+            const [eqRows] = await connection.query('SELECT status, is_at_hse, current_quantity, unit, is_bulk FROM equipment WHERE id = ? FOR UPDATE', [item_id]);
+            if (eqRows.length === 0) throw new Error(`Thiết bị có ID ${item_id} không tồn tại`);
+
+            const eqInfo = eqRows[0];
+
+            if (eqInfo.is_bulk) {
+                if ((type === 'Export' || type === 'Scrap') && eqInfo.current_quantity < transactQty) {
+                    throw new Error(`Thiết bị (Bulk) ID ${item_id} dư không đủ. Có: ${eqInfo.current_quantity}, Cần: ${transactQty}`);
+                }
+                const quantityDirection = (type === 'Export' || type === 'Scrap') ? -1 : 1;
+                await connection.query(
+                    'UPDATE equipment SET current_quantity = current_quantity + (? * ?) WHERE id = ?',
+                    [quantityDirection, transactQty, item_id]
+                );
+            } else {
+                if (type === 'Export' && !isInternal && eqInfo.is_at_hse === 0) {
+                    throw new Error(`Lỗi: Thiết bị ID ${item_id} đang ở ngoài (Outside), không thể xuất thêm`);
+                }
+                if (type === 'Import' && eqInfo.is_at_hse === 1) {
+                    throw new Error(`Lỗi: Thiết bị ID ${item_id} đang trong kho (HSE), không thể nhập thêm`);
+                }
+
+                if (!isInternal) {
+                    // Xuất và hủy (Scrap) đều làm thiết bị rời kho HSE
+                    const newAtHse = type === 'Import' ? 1 : 0;
+                    await connection.query('UPDATE equipment SET is_at_hse = ? WHERE id = ?', [newAtHse, item_id]);
+                }
+            }
+
+            if (type === 'Import' && item.last_calibration && item.expiry_date) {
+                await connection.query('UPDATE equipment SET last_calibration = ?, expiry_date = ? WHERE id = ?', [item.last_calibration, item.expiry_date, item_id]);
+                await connection.query(
+                    'INSERT INTO calibrations (equipment_id, calibration_date, result, technician, notes, next_due_date) VALUES (?, ?, ?, ?, ?, ?)',
+                    [item_id, item.last_calibration, 'Passed', person_in_charge || '', 'Cập nhật tự động khi nhập kho', item.expiry_date]
+                );
+            }
+
+            await connection.query(
+                'INSERT INTO transactions (equipment_id, type, quantity, unit, person_in_charge, department, notes, related_person, batch_code, purpose, sender_name, sender_position, sender_department, sender_company, receiver_name, receiver_position, receiver_department, receiver_company, scrap_weight, scrap_unit, is_internal) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                [item_id, type, transactQty, item.unit || eqInfo.unit || 'ea', person_in_charge || '', department || '', notes || '', related_person || '', batch_code, purpose || '',
+                    sender_name || '', sender_position || '', sender_department || '', sender_company || '',
+                    receiver_name || '', receiver_position || '', receiver_department || '', receiver_company || '',
+                    item.scrap_weight || 0, item.scrap_unit || 'kg', isInternal]
+            );
+        }
+    }
+    return batch_code;
+};
+
+app.post('/api/transactions', async (req, res) => {
     const connection = await pool.getConnection();
     try {
         await connection.beginTransaction();
-        const batch_code = await makeBatchCode(connection, prefix);
-
-        for (let item of equipList) {
-            const item_id = item.id;
-            const transactQty = parseFloat(item.quantity) || parseFloat(req.body.quantity) || 1;
-            const itemType = item.item_type || 'equipment';
-
-            if (itemType === 'spare_part') {
-                const [spRows] = await connection.query('SELECT current_quantity, unit FROM spare_parts WHERE id = ? FOR UPDATE', [item_id]);
-                if (spRows.length === 0) throw new Error(`Linh kiện ID ${item_id} không tồn tại`);
-
-                const spInfo = spRows[0];
-                if ((type === 'Export' || type === 'Scrap') && spInfo.current_quantity < transactQty) {
-                    throw new Error(`Linh kiện ID ${item_id} dư không đủ. Có: ${spInfo.current_quantity}, Cần: ${transactQty}`);
-                }
-
-                const quantityDirection = (type === 'Export' || type === 'Scrap') ? -1 : 1;
-                await connection.query(
-                    'UPDATE spare_parts SET current_quantity = current_quantity + (? * ?) WHERE id = ?',
-                    [quantityDirection, transactQty, item_id]
-                );
-
-                await connection.query(
-                    'INSERT INTO transactions (spare_part_id, type, quantity, unit, person_in_charge, department, notes, related_person, batch_code, purpose, sender_name, sender_position, sender_department, sender_company, receiver_name, receiver_position, receiver_department, receiver_company, scrap_weight, scrap_unit, is_internal) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-                    [item_id, type, transactQty, item.unit || spInfo.unit || 'ea', person_in_charge || '', department || '', notes || '', related_person || '', batch_code, purpose || '',
-                        sender_name || '', sender_position || '', sender_department || '', sender_company || '',
-                        receiver_name || '', receiver_position || '', receiver_department || '', receiver_company || '',
-                        item.scrap_weight || 0, item.scrap_unit || 'kg', isInternal]
-                );
-            } else {
-                const [eqRows] = await connection.query('SELECT status, is_at_hse, current_quantity, unit, is_bulk FROM equipment WHERE id = ? FOR UPDATE', [item_id]);
-                if (eqRows.length === 0) throw new Error(`Thiết bị có ID ${item_id} không tồn tại`);
-
-                const eqInfo = eqRows[0];
-
-                if (eqInfo.is_bulk) {
-                    if ((type === 'Export' || type === 'Scrap') && eqInfo.current_quantity < transactQty) {
-                        throw new Error(`Thiết bị (Bulk) ID ${item_id} dư không đủ. Có: ${eqInfo.current_quantity}, Cần: ${transactQty}`);
-                    }
-                    const quantityDirection = (type === 'Export' || type === 'Scrap') ? -1 : 1;
-                    await connection.query(
-                        'UPDATE equipment SET current_quantity = current_quantity + (? * ?) WHERE id = ?',
-                        [quantityDirection, transactQty, item_id]
-                    );
-                } else {
-                    if (type === 'Export' && !isInternal && eqInfo.is_at_hse === 0) {
-                        throw new Error(`Lỗi: Thiết bị ID ${item_id} đang ở ngoài (Outside), không thể xuất thêm`);
-                    }
-                    if (type === 'Import' && eqInfo.is_at_hse === 1) {
-                        throw new Error(`Lỗi: Thiết bị ID ${item_id} đang trong kho (HSE), không thể nhập thêm`);
-                    }
-
-                    if (!isInternal) {
-                        // Xuất và hủy (Scrap) đều làm thiết bị rời kho HSE
-                        const newAtHse = type === 'Import' ? 1 : 0;
-                        await connection.query('UPDATE equipment SET is_at_hse = ? WHERE id = ?', [newAtHse, item_id]);
-                    }
-                }
-
-                if (type === 'Import' && item.last_calibration && item.expiry_date) {
-                    await connection.query('UPDATE equipment SET last_calibration = ?, expiry_date = ? WHERE id = ?', [item.last_calibration, item.expiry_date, item_id]);
-                    await connection.query(
-                        'INSERT INTO calibrations (equipment_id, calibration_date, result, technician, notes, next_due_date) VALUES (?, ?, ?, ?, ?, ?)',
-                        [item_id, item.last_calibration, 'Passed', person_in_charge || '', 'Cập nhật tự động khi nhập kho', item.expiry_date]
-                    );
-                }
-
-                await connection.query(
-                    'INSERT INTO transactions (equipment_id, type, quantity, unit, person_in_charge, department, notes, related_person, batch_code, purpose, sender_name, sender_position, sender_department, sender_company, receiver_name, receiver_position, receiver_department, receiver_company, scrap_weight, scrap_unit, is_internal) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-                    [item_id, type, transactQty, item.unit || eqInfo.unit || 'ea', person_in_charge || '', department || '', notes || '', related_person || '', batch_code, purpose || '',
-                        sender_name || '', sender_position || '', sender_department || '', sender_company || '',
-                        receiver_name || '', receiver_position || '', receiver_department || '', receiver_company || '',
-                        item.scrap_weight || 0, item.scrap_unit || 'kg', isInternal]
-                );
-            }
-        }
-
+        const batch_code = await createTransactionBatch(connection, req.body);
         await connection.commit();
         res.json({ message: 'Lưu phiếu giao dịch thành công!', batch_code });
     } catch (e) {
         await connection.rollback();
-        sendError(res, e);
+        sendError(res, e, e.status || 500);
     } finally {
         connection.release();
     }
@@ -1191,6 +1199,144 @@ app.post('/api/maintenance', authMiddleware, async (req, res) => {
     } catch (e) {
         await connection.rollback();
         sendError(res, e);
+    } finally {
+        connection.release();
+    }
+});
+
+// --- GỬI SỬA CHỮA: part / đồ dùng không phải thiết bị (không mã, không serial) gửi ra ngoài rồi nhận lại ---
+
+app.get('/api/repairs', async (req, res) => {
+    try {
+        const [orders] = await pool.query('SELECT * FROM repair_orders ORDER BY sent_date DESC, id DESC');
+        const [items] = await pool.query(`
+            SELECT ri.*, e.code AS equipment_code, e.part_no, e.serial_no
+            FROM repair_items ri LEFT JOIN equipment e ON e.id = ri.equipment_id
+            ORDER BY ri.id`);
+        const byOrder = new Map(orders.map(o => [o.id, { ...o, items: [] }]));
+        for (const it of items) byOrder.get(it.order_id)?.items.push(it);
+        res.json([...byOrder.values()]);
+    } catch (e) { sendError(res, e); }
+});
+
+// items: [{ name, quantity, unit, issue, photo_url }] cho đồ không mã, hoặc [{ equipment_id, quantity?, issue, photo_url }] cho thiết bị.
+// Thiết bị được xuất kho tự động bằng một phiếu Xuất (giống trang Nhập/Xuất) gắn với số phiếu sửa.
+app.post('/api/repairs', async (req, res) => {
+    const { vendor, sender_name, sent_date, notes, items } = req.body;
+    const list = (Array.isArray(items) ? items : [])
+        .map(i => ({ ...i, name: String(i.name || '').trim(), quantity: parseFloat(i.quantity ?? 1), equipment_id: parseInt(i.equipment_id) || null }))
+        .filter(i => i.name || i.equipment_id);
+    if (list.length === 0) return res.status(400).json({ error: 'Phiếu cần ít nhất 1 món có tên' });
+    if (list.some(i => !(i.quantity > 0))) return res.status(400).json({ error: 'Số lượng phải lớn hơn 0' });
+    const eqIds = list.filter(i => i.equipment_id).map(i => i.equipment_id);
+    if (new Set(eqIds).size !== eqIds.length) return res.status(400).json({ error: 'Một thiết bị bị thêm 2 lần' });
+
+    const connection = await pool.getConnection();
+    try {
+        await connection.beginTransaction();
+        const code = await makeBatchCode(connection, 'RP', 'repair_orders', 'code');
+
+        let exportBatch = null;
+        if (eqIds.length) {
+            const [eqRows] = await connection.query('SELECT id, name, unit, is_bulk FROM equipment WHERE id IN (?)', [eqIds]);
+            const byId = new Map(eqRows.map(e => [e.id, e]));
+            for (const i of list.filter(x => x.equipment_id)) {
+                const eq = byId.get(i.equipment_id);
+                if (!eq) throw badRequest(`Thiết bị ID ${i.equipment_id} không tồn tại`);
+                i.name = eq.name;
+                i.unit = eq.unit || 'ea';
+                if (!eq.is_bulk) i.quantity = 1; // thiết bị đơn lẻ luôn là 1 cái
+            }
+            exportBatch = await createTransactionBatch(connection, {
+                type: 'Export',
+                items: list.filter(i => i.equipment_id).map(i => ({ id: i.equipment_id, quantity: i.quantity, item_type: 'equipment' })),
+                purpose: `Gửi sửa chữa ${code}`,
+                notes: notes || '',
+                sender_name: sender_name || '',
+                receiver_company: vendor || ''
+            });
+        }
+
+        const [r] = await connection.query(
+            'INSERT INTO repair_orders (code, vendor, sender_name, sent_date, notes, export_batch_code, created_by) VALUES (?, ?, ?, ?, ?, ?, ?)',
+            [code, vendor || null, sender_name || null, sent_date || new Date(), notes || null, exportBatch, req.user.id]
+        );
+        await connection.query(
+            'INSERT INTO repair_items (order_id, equipment_id, name, quantity, unit, issue, photo_url) VALUES ?',
+            [list.map(i => [r.insertId, i.equipment_id, i.name, i.quantity, i.unit || 'ea', i.issue || null, i.photo_url || null])]
+        );
+        await connection.commit();
+        res.json({ id: r.insertId, code, export_batch_code: exportBatch });
+    } catch (e) {
+        await connection.rollback();
+        sendError(res, e, e.status || 500);
+    } finally {
+        connection.release();
+    }
+});
+
+// Nhận về một phần hoặc toàn bộ số lượng của một món. Món là thiết bị thì tạo phiếu Nhập để thiết bị về kho.
+app.post('/api/repairs/items/:id/receive', async (req, res) => {
+    const qty = parseFloat(req.body.quantity);
+    const connection = await pool.getConnection();
+    try {
+        await connection.beginTransaction();
+        const [[item]] = await connection.query(`
+            SELECT ri.quantity, ri.received_quantity, ri.equipment_id, ro.code, ro.vendor, e.is_bulk, e.is_at_hse
+            FROM repair_items ri
+            JOIN repair_orders ro ON ro.id = ri.order_id
+            LEFT JOIN equipment e ON e.id = ri.equipment_id
+            WHERE ri.id = ? FOR UPDATE`, [req.params.id]);
+        if (!item) throw Object.assign(new Error('Không tìm thấy món này'), { status: 404 });
+        const remaining = Number(item.quantity) - Number(item.received_quantity);
+        if (!(qty > 0)) throw badRequest('Số lượng nhận phải lớn hơn 0');
+        if (qty > remaining + 1e-9) throw badRequest(`Chỉ còn ${remaining} chưa về`);
+
+        // Thiết bị đơn lẻ đã được nhập kho ở trang Nhập/Xuất thì chỉ đánh dấu đã về, không nhập thêm lần nữa
+        if (item.equipment_id && !(item.is_bulk === 0 && item.is_at_hse === 1)) {
+            await createTransactionBatch(connection, {
+                type: 'Import',
+                items: [{ id: item.equipment_id, quantity: qty, item_type: 'equipment' }],
+                purpose: `Nhận về từ sửa chữa ${item.code}`,
+                notes: req.body.result || '',
+                sender_company: item.vendor || '',
+                receiver_name: req.user.full_name || req.user.username || ''
+            });
+        }
+        await connection.query(
+            'UPDATE repair_items SET received_quantity = received_quantity + ?, received_at = NOW(), result = COALESCE(?, result) WHERE id = ?',
+            [qty, req.body.result || null, req.params.id]
+        );
+        await connection.commit();
+        res.json({ remaining: remaining - qty });
+    } catch (e) {
+        await connection.rollback();
+        sendError(res, e, e.status || 500);
+    } finally {
+        connection.release();
+    }
+});
+
+// Xóa phiếu tạo nhầm: chỉ khi chưa nhận về món nào. Thiết bị đã xuất theo phiếu thì được trả về kho.
+app.delete('/api/repairs/:id', async (req, res) => {
+    const connection = await pool.getConnection();
+    try {
+        await connection.beginTransaction();
+        const [[order]] = await connection.query('SELECT export_batch_code FROM repair_orders WHERE id = ? FOR UPDATE', [req.params.id]);
+        if (!order) throw Object.assign(new Error('Không tìm thấy phiếu'), { status: 404 });
+        const [[used]] = await connection.query('SELECT COUNT(*) AS n FROM repair_items WHERE order_id = ? AND received_quantity > 0', [req.params.id]);
+        if (used.n > 0) throw badRequest('Phiếu đã có món nhận về, không xóa được');
+        if (order.export_batch_code) {
+            const [txs] = await connection.query('SELECT * FROM transactions WHERE batch_code = ?', [order.export_batch_code]);
+            for (const tx of txs) await restoreTransactionInventory(connection, tx);
+            await connection.query('DELETE FROM transactions WHERE batch_code = ?', [order.export_batch_code]);
+        }
+        await connection.query('DELETE FROM repair_orders WHERE id = ?', [req.params.id]);
+        await connection.commit();
+        res.json({ ok: true });
+    } catch (e) {
+        await connection.rollback();
+        sendError(res, e, e.status || 500);
     } finally {
         connection.release();
     }

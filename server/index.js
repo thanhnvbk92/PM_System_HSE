@@ -1011,7 +1011,25 @@ app.get('/api/lookup/code/:code', async (req, res) => {
         `, [code, code, searchPattern]);
 
         // Combine results
-        const combined = [...eqRows, ...spRows];
+        let combined = [...eqRows, ...spRows];
+
+        // Tem của một số máy (vd. DMM Keysight) in "PartNo Serial" trong cùng một mã: "34465A MY57518709"
+        const text = code.trim().replace(/\s+/g, ' ');
+        if (combined.length === 0 && text.includes(' ')) {
+            const [partSerial] = await pool.query(`
+                SELECT *, "equipment" as item_type FROM equipment
+                WHERE CONCAT(TRIM(part_no), ' ', TRIM(serial_no)) = ?
+            `, [text]);
+            combined = partSerial;
+            if (combined.length === 0) {
+                const tokens = text.split(' ');
+                const [byToken] = await pool.query(`
+                    SELECT *, "equipment" as item_type FROM equipment
+                    WHERE code IN (?) OR serial_no IN (?)
+                `, [tokens, tokens]);
+                combined = byToken;
+            }
+        }
 
         if (combined.length === 0) {
             return res.status(404).json({ error: 'Không tìm thấy thiết bị hoặc linh kiện nào' });

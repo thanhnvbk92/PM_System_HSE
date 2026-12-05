@@ -83,12 +83,8 @@ const addWhiteMargin = async (file, scale) => {
 
 // Dùng: const scanner = useBarcodeScanner(code => ...);
 //   <button onClick={scanner.toggle}>, {scanner.captureInput}, {scanner.view}, scanner.scanning
-// options.continuous: quét liên tục, popup không tự đóng (bỏ qua cùng một mã trong 2 giây)
-// options.footer: nội dung hiện dưới khung camera (vd. số mã đã quét)
-export function useBarcodeScanner(onDecoded, options = {}) {
-    const { continuous = false, footer = null } = options;
-    const continuousRef = useRef(continuous);
-    continuousRef.current = continuous;
+// Zoom: kéo thanh trượt hoặc dùng 2 ngón (chỉ khi camera hỗ trợ zoom)
+export function useBarcodeScanner(onDecoded) {
     const { lang } = useLanguage();
     const vi = lang !== 'en';
     const readerId = `reader-${useId().replace(/[^a-zA-Z0-9]/g, '')}`;
@@ -110,8 +106,6 @@ export function useBarcodeScanner(onDecoded, options = {}) {
         window.addEventListener('keydown', onKey);
         let cancelled = false;
         let decoded = false;
-        let lastCode = '';
-        let lastAt = 0;
         const scanner = new Html5Qrcode(readerId, SCANNER_OPTIONS);
         scannerRef.current = scanner;
         const stop = () => (scanner.isScanning ? scanner.stop().catch(() => {}) : Promise.resolve());
@@ -124,21 +118,11 @@ export function useBarcodeScanner(onDecoded, options = {}) {
                     // khi đó không hiện preview camera (vẫn đọc được mã nhưng màn hình trống)
                     { fps: 15, qrbox },
                     (text) => {
-                        const code = text.trim();
-                        if (continuousRef.current) {
-                            // Camera đọc cùng một mã nhiều lần mỗi giây: bỏ qua mã vừa đọc trong 2 giây
-                            const now = Date.now();
-                            if (code === lastCode && now - lastAt < 2000) return;
-                            lastCode = code; lastAt = now;
-                            navigator.vibrate?.(80);
-                            onDecodedRef.current(code);
-                            return;
-                        }
                         // Mỗi giây có thể đọc ra nhiều lần cùng một mã: chỉ xử lý lần đầu
                         if (decoded) return;
                         decoded = true;
                         setScanning(false);
-                        onDecodedRef.current(code);
+                        onDecodedRef.current(text.trim());
                     },
                     () => { }
                 );
@@ -197,6 +181,30 @@ export function useBarcodeScanner(onDecoded, options = {}) {
         } catch (err) { console.warn('Zoom apply error:', err); }
     };
 
+    // Zoom 2 ngón: tỉ lệ khoảng cách 2 ngón so với lúc chạm nhân với mức zoom lúc bắt đầu
+    const pinchRef = useRef(null);
+    const zoomRef = useRef(zoom);
+    zoomRef.current = zoom;
+    const fingerDistance = (touches) => Math.hypot(touches[0].clientX - touches[1].clientX, touches[0].clientY - touches[1].clientY);
+    const onTouchStart = (e) => {
+        if (e.touches.length === 2 && caps?.zoom) pinchRef.current = { dist: fingerDistance(e.touches), zoom: zoomRef.current, pending: false };
+    };
+    const onTouchMove = (e) => {
+        const p = pinchRef.current;
+        if (!p || e.touches.length !== 2) return;
+        const { min, max } = caps.zoom;
+        const next = Math.min(max, Math.max(min, p.zoom * fingerDistance(e.touches) / p.dist));
+        setZoom(next);
+        // Không gửi lệnh zoom cho camera dồn dập: tối đa 1 lần mỗi khung hình
+        if (p.pending) return;
+        p.pending = true;
+        requestAnimationFrame(() => {
+            p.pending = false;
+            scannerRef.current?.applyVideoConstraints({ advanced: [{ zoom: zoomRef.current }] }).catch(() => {});
+        });
+    };
+    const onTouchEnd = (e) => { if (e.touches.length < 2) pinchRef.current = null; };
+
     const toggleTorch = async () => {
         const next = !torchOn;
         try {
@@ -236,8 +244,20 @@ export function useBarcodeScanner(onDecoded, options = {}) {
                 </button>
             </div>
 
-            <div style={{ width: '100%', maxWidth: '640px', borderRadius: '12px', overflow: 'hidden', background: '#000', border: '2px solid #3b82f6' }}>
+            <div
+                onTouchStart={onTouchStart}
+                onTouchMove={onTouchMove}
+                onTouchEnd={onTouchEnd}
+                onTouchCancel={onTouchEnd}
+                // touch-action: none để trình duyệt không zoom cả trang khi dùng 2 ngón trên khung camera
+                style={{ width: '100%', maxWidth: '640px', borderRadius: '12px', overflow: 'hidden', background: '#000', border: '2px solid #3b82f6', touchAction: 'none', position: 'relative' }}
+            >
                 <div id={readerId} style={{ width: '100%', minHeight: '260px' }}></div>
+                {caps?.zoom && caps.zoom.max > caps.zoom.min && (
+                    <div style={{ position: 'absolute', top: 8, left: 8, zIndex: 2, background: 'rgba(0,0,0,0.55)', color: '#fff', borderRadius: 8, padding: '0.2rem 0.5rem', fontSize: '0.8rem', fontWeight: 700, pointerEvents: 'none' }}>
+                        {zoom.toFixed(1)}x · {vi ? 'dùng 2 ngón để zoom' : 'pinch to zoom'}
+                    </div>
+                )}
             </div>
 
             <div style={{ width: '100%', maxWidth: '640px', display: 'flex', alignItems: 'center', gap: '1rem' }}>
@@ -271,7 +291,6 @@ export function useBarcodeScanner(onDecoded, options = {}) {
                     </button>
                 )}
             </div>
-            {footer && <div style={{ width: '100%', maxWidth: '640px' }}>{footer}</div>}
         </div>,
         document.body
     ) : null;

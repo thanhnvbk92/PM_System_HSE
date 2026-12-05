@@ -199,6 +199,14 @@ test('Gán vị trí hàng loạt: theo jig, theo trạm (jig ẩn), theo line (
     assert.equal((await equipment(out)).jig_id, null);
 });
 
+test('Tra mã quét dạng "PartNo Serial" (tem DMM) ra đúng thiết bị', async () => {
+    const id = await newEquipment({ part_no: '34465A', serial_no: `MY${Date.now()}` });
+    const eq = await equipment(id);
+    const r = await api('GET', `/api/lookup/code/${encodeURIComponent(`34465A ${eq.serial_no}`)}`);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.deepEqual(r.body.map(x => x.id), [id]);
+});
+
 test('Lỗi SQL không lộ chi tiết DB', async () => {
     const code = `DUP-${Date.now()}`;
     await newEquipment({ code });

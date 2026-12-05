@@ -1,9 +1,10 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+﻿import React, { useEffect, useMemo, useRef, useState } from 'react';
 import axios from 'axios';
 import { Camera, MapPin, Trash2, CheckCircle, AlertTriangle, ScanLine } from 'lucide-react';
 import { useBarcodeScanner } from '../components/useBarcodeScanner';
 import { useLanguage } from '../context/LanguageContext';
 import { formatLocation, isHiddenLocationName } from '../utils/location';
+import { buildScanIndex, findByScan } from '../utils/scanLookup';
 
 // Cập nhật vị trí hàng loạt: chọn Line > Trạm > (Jig), quét mã tất cả thiết bị tại đó, bấm Cập nhật.
 const AssignLocation = () => {
@@ -39,32 +40,24 @@ const AssignLocation = () => {
         if (stationId) axios.get(`/api/locations/jigs/${stationId}`).then(r => setJigs(r.data.filter(j => !isHiddenLocationName(j.name)))).catch(() => {});
     }, [stationId]);
 
-    // Tra mã quét được: theo mã thiết bị, rồi theo số serial
-    const index = useMemo(() => {
-        const byCode = new Map();
-        const bySerial = new Map();
-        for (const e of equipment) {
-            if (e.code) byCode.set(e.code.trim().toLowerCase(), e);
-            if (e.serial_no) bySerial.set(e.serial_no.trim().toLowerCase(), e);
-        }
-        return { byCode, bySerial };
-    }, [equipment]);
+    const index = useMemo(() => buildScanIndex(equipment), [equipment]);
 
     const addCode = (raw) => {
         const code = raw.trim();
         if (!code) return;
         const key = code.toLowerCase();
-        const item = index.byCode.get(key) || index.bySerial.get(key);
+        const { item, matches } = findByScan(code, index);
         setList(prev => {
             const dup = prev.find(x => (item && x.item?.id === item.id) || x.key === key);
             if (dup) {
-                // Camera vẫn chĩa vào mã vừa quét: giữ thông báo cũ (vd. lỗi) để người dùng kịp đọc
-                if (dup === prev[0]) return prev;
                 setMessage({ type: 'warn', text: `${code}: ${L('đã có trong danh sách', 'already in the list', '이미 목록에 있음')}` });
                 return prev;
             }
             let error = null;
-            if (!item) error = L('Không tìm thấy thiết bị', 'Equipment not found', '설비를 찾을 수 없음');
+            if (matches) error = L(`Có ${matches.length} thiết bị trùng mã/serial: ${matches.map(m => m.code).join(', ')}. Hãy nhập mã thiết bị (EQ-...)`,
+                `${matches.length} items share this code/serial: ${matches.map(m => m.code).join(', ')}. Enter the equipment code (EQ-...)`,
+                `코드/시리얼이 같은 설비 ${matches.length}개: ${matches.map(m => m.code).join(', ')}`);
+            else if (!item) error = L('Không tìm thấy thiết bị', 'Equipment not found', '설비를 찾을 수 없음');
             else if (!item.is_at_hse) error = L('Thiết bị không ở HSE (đã xuất)', 'Not at HSE (checked out)', 'HSE에 없음 (출고됨)');
             setMessage(error
                 ? { type: 'error', text: `${code}: ${error}` }
@@ -73,17 +66,8 @@ const AssignLocation = () => {
         });
     };
 
-    const scanner = useBarcodeScanner(addCode, {
-        continuous: true,
-        footer: (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-                {message && <div className={`al-msg al-${message.type}`}>{message.text}</div>}
-                <div style={{ color: '#cbd5e1', fontSize: '0.9rem', textAlign: 'center' }}>
-                    {L('Đã quét', 'Scanned', '스캔')}: <b style={{ color: '#fff' }}>{list.length}</b> · {L('Bấm X để xem danh sách', 'Press X to see the list', 'X를 눌러 목록 보기')}
-                </div>
-            </div>
-        )
-    });
+    // Mỗi thiết bị bấm mở camera một lần: quét xong popup tự đóng để kiểm tra kết quả
+    const scanner = useBarcodeScanner(addCode);
 
     const valid = list.filter(x => !x.error);
     const errors = list.length - valid.length;
@@ -154,7 +138,7 @@ const AssignLocation = () => {
             <div className="glass-card ls-card" style={{ marginBottom: '1rem' }}>
                 <div className="al-step">2. {L('Quét mã thiết bị', 'Scan equipment', '설비 스캔')}</div>
                 <button type="button" className="btn btn-primary al-scan" onClick={scanner.toggle}>
-                    <Camera size={22} /> {L('Mở camera quét liên tục', 'Open camera (continuous scan)', '카메라 연속 스캔')}
+                    <Camera size={22} /> {L('Mở camera quét mã', 'Open camera to scan', '카메라 스캔')}
                 </button>
                 {scanner.captureInput}
                 {scanner.view}

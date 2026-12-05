@@ -675,6 +675,8 @@ const Equipment = () => {
                         </div>
                     </div>
 
+                    {scanner.view}
+
                     <div className="filter-dashboard">
                         <div className="filter-grid">
                             <div className="filter-group">
@@ -741,8 +743,6 @@ const Equipment = () => {
                             </button>
                         )}
                     </div>
-
-                    {scanner.view}
                 </div>
 
                 <table>
@@ -1196,14 +1196,6 @@ const Equipment = () => {
                 .clear-btn { background: #fff; color: #ef4444; border: 1.5px solid #fee2e2; padding: 0.5rem 1.25rem; border-radius: 10px; font-size: 0.85rem; font-weight: 700; cursor: pointer; display: flex; align-items: center; gap: 0.5rem; transition: all 0.2s; white-space: nowrap; }
                 .clear-btn:hover { background: #fef2f2; border-color: #ef4444; transform: translateY(-1px); }
 
-                /* Scanner Viewfinder */
-                .scanner-viewfinder { margin-top: 1rem; border-radius: 16px; overflow: hidden; border: 3px solid #6366f1; position: relative; box-shadow: 0 20px 25px -5px rgba(0,0,0,0.1); }
-                .scanner-controls { position: absolute; bottom: 1.5rem; left: 1rem; right: 1rem; display: flex; flex-direction: column; gap: 1rem; z-index: 10; }
-                .control-row { background: rgba(0,0,0,0.7); backdrop-filter: blur(8px); padding: 0.75rem 1.25rem; border-radius: 14px; display: flex; align-items: center; gap: 1rem; }
-                .zoom-control input { flex: 1; accent-color: #6366f1; height: 6px; border-radius: 3px; }
-                .zoom-text { color: white; font-size: 0.9rem; font-weight: 700; min-width: 40px; text-align: right; }
-                .torch-btn { width: 56px; height: 56px; border-radius: 28px; background: rgba(255,255,255,0.2); backdrop-filter: blur(8px); border: 2px solid rgba(255,255,255,0.3); color: white; display: flex; align-items: center; justify-content: center; margin: 0 auto; transition: all 0.2s; cursor: pointer; }
-                .torch-btn.on { background: #fbbf24; border-color: #f59e0b; color: #000; box-shadow: 0 0 20px rgba(251, 191, 36, 0.4); }
 
                 @media (max-width: 768px) {
                     .search-container { padding: 1rem; }

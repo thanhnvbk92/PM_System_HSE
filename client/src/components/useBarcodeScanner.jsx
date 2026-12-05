@@ -1,6 +1,7 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { Html5Qrcode, Html5QrcodeSupportedFormats as F } from 'html5-qrcode';
-import { Maximize, Zap } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { Maximize, X, Zap } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
 
 // Quét QR, DataMatrix và mã vạch 1D bằng camera (HTTPS/localhost) hoặc từ ảnh chụp (mọi trường hợp).
@@ -97,6 +98,11 @@ export function useBarcodeScanner(onDecoded) {
 
     useEffect(() => {
         if (!scanning) return undefined;
+        // Popup đang mở: khóa cuộn trang phía sau, phím Esc để đóng
+        const prevOverflow = document.body.style.overflow;
+        document.body.style.overflow = 'hidden';
+        const onKey = (e) => { if (e.key === 'Escape') setScanning(false); };
+        window.addEventListener('keydown', onKey);
         let cancelled = false;
         let decoded = false;
         const scanner = new Html5Qrcode(readerId, SCANNER_OPTIONS);
@@ -107,12 +113,9 @@ export function useBarcodeScanner(onDecoded) {
             try {
                 await scanner.start(
                     { facingMode: 'environment' },
-                    {
-                        fps: 15,
-                        qrbox,
-                        // Độ phân giải cao để đọc được DataMatrix/QR nhỏ trên tem
-                        videoConstraints: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } }
-                    },
+                    // Không truyền videoConstraints: html5-qrcode 2.3.8 trên một số điện thoại
+                    // khi đó không hiện preview camera (vẫn đọc được mã nhưng màn hình trống)
+                    { fps: 15, qrbox },
                     (text) => {
                         // Mỗi giây có thể đọc ra nhiều lần cùng một mã: chỉ xử lý lần đầu
                         if (decoded) return;
@@ -127,9 +130,6 @@ export function useBarcodeScanner(onDecoded) {
                 const c = scanner.getRunningTrackCapabilities() || {};
                 setCaps(c);
                 if (c.zoom) setZoom(c.zoom.min);
-                if (c.focusMode?.includes('continuous')) {
-                    scanner.applyVideoConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
-                }
             } catch (err) {
                 if (cancelled) return;
                 console.error('Camera start error:', err);
@@ -140,6 +140,8 @@ export function useBarcodeScanner(onDecoded) {
 
         return () => {
             cancelled = true;
+            document.body.style.overflow = prevOverflow;
+            window.removeEventListener('keydown', onKey);
             stop();
             scannerRef.current = null;
             setCaps(null);
@@ -192,12 +194,38 @@ export function useBarcodeScanner(onDecoded) {
         <input ref={captureRef} type="file" accept="image/*" capture="environment" style={{ display: 'none' }} onChange={onCapture} />
     );
 
-    const view = scanning ? (
-        <div style={{ marginBottom: '1.5rem', borderRadius: '12px', overflow: 'hidden', border: '2px solid #3b82f6', position: 'relative', background: '#000' }}>
-            <div id={readerId} style={{ width: '100%', minHeight: '300px' }}></div>
-            <div style={{ position: 'absolute', bottom: '1rem', left: '1rem', right: '1rem', display: 'flex', flexDirection: 'column', gap: '1rem', zIndex: 10 }}>
+    // Popup toàn màn hình, gắn thẳng vào <body> (portal) để không bị khung cha che hoặc đẩy xuống dưới màn hình
+    const view = scanning ? createPortal(
+        <div
+            role="dialog"
+            aria-modal="true"
+            style={{
+                position: 'fixed', inset: 0, zIndex: 5000, background: 'rgba(15, 23, 42, 0.92)',
+                display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
+                padding: '1rem', gap: '1rem'
+            }}
+        >
+            <div style={{ width: '100%', maxWidth: '640px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', color: '#fff' }}>
+                <div style={{ fontWeight: 700, fontSize: '1rem' }}>
+                    {vi ? 'Đưa mã QR / DataMatrix / mã vạch vào khung' : 'Point the QR / DataMatrix / barcode into the frame'}
+                </div>
+                <button
+                    type="button"
+                    onClick={() => setScanning(false)}
+                    aria-label={vi ? 'Đóng camera' : 'Close camera'}
+                    style={{ width: '44px', height: '44px', borderRadius: '22px', border: 'none', background: 'rgba(255,255,255,0.15)', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', flexShrink: 0 }}
+                >
+                    <X size={24} />
+                </button>
+            </div>
+
+            <div style={{ width: '100%', maxWidth: '640px', borderRadius: '12px', overflow: 'hidden', background: '#000', border: '2px solid #3b82f6' }}>
+                <div id={readerId} style={{ width: '100%', minHeight: '260px' }}></div>
+            </div>
+
+            <div style={{ width: '100%', maxWidth: '640px', display: 'flex', alignItems: 'center', gap: '1rem' }}>
                 {caps?.zoom && caps.zoom.max > caps.zoom.min && (
-                    <div style={{ background: 'rgba(0,0,0,0.6)', padding: '0.75rem', borderRadius: '12px', display: 'flex', alignItems: 'center', gap: '1rem' }}>
+                    <div style={{ flex: 1, background: 'rgba(255,255,255,0.1)', padding: '0.75rem', borderRadius: '12px', display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
                         <Maximize size={20} color="white" />
                         <input
                             type="range"
@@ -212,24 +240,22 @@ export function useBarcodeScanner(onDecoded) {
                     </div>
                 )}
                 {caps?.torch && (
-                    <div style={{ display: 'flex', justifyContent: 'center' }}>
-                        <button
-                            type="button"
-                            onClick={toggleTorch}
-                            title={vi ? 'Bật/tắt đèn' : 'Toggle flash'}
-                            style={{
-                                width: '50px', height: '50px', borderRadius: '25px',
-                                background: torchOn ? '#fbbf24' : 'rgba(255,255,255,0.2)',
-                                border: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center',
-                                boxShadow: '0 4px 12px rgba(0,0,0,0.3)', cursor: 'pointer'
-                            }}
-                        >
-                            <Zap size={24} color={torchOn ? '#000' : '#fff'} fill={torchOn ? '#000' : 'none'} />
-                        </button>
-                    </div>
+                    <button
+                        type="button"
+                        onClick={toggleTorch}
+                        title={vi ? 'Bật/tắt đèn' : 'Toggle flash'}
+                        style={{
+                            width: '50px', height: '50px', borderRadius: '25px', flexShrink: 0, marginLeft: 'auto',
+                            background: torchOn ? '#fbbf24' : 'rgba(255,255,255,0.2)',
+                            border: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer'
+                        }}
+                    >
+                        <Zap size={24} color={torchOn ? '#000' : '#fff'} fill={torchOn ? '#000' : 'none'} />
+                    </button>
                 )}
             </div>
-        </div>
+        </div>,
+        document.body
     ) : null;
 
     return { scanning, toggle, captureInput, view };

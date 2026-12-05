@@ -92,7 +92,7 @@ Nên chạy định kỳ để có bản sao lưu. Thư mục `backups/` chứa 
 3. Chép file `server\.env` từ máy cũ sang (sửa `DB_PASS` nếu MySQL máy mới dùng mật khẩu khác).
    Giữ nguyên `JWT_SECRET` thì người dùng không bị đăng xuất.
 4. Chép thư mục `backups\<ngày_giờ>\` sang, rồi chạy `restore.bat backups\<ngày_giờ>`.
-5. Chạy `Start_backend.bat` và `Start_fontend.bat`.
+5. Chạy `Start_backend.bat` và `Start_fontend.bat` (mở cùng lúc 2 cổng: HTTP `http://<IP>:9999` và HTTPS `https://<IP>:5173` — HTTPS cần cho quét camera trực tiếp; HTTP thì nút camera chụp ảnh rồi đọc mã).
 
 ## 📂 Project Structure
 

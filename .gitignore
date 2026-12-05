@@ -26,3 +26,6 @@ server/uploads/*
 
 # graphify knowledge graph output
 graphify-out/
+
+# Ban sao luu du lieu (chua du lieu that, khong dua len git)
+backups/

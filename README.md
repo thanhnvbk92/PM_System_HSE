@@ -54,9 +54,12 @@ A comprehensive Preventive Maintenance (PM) Management System designed for effic
      DB_HOST=localhost
      DB_USER=root
      DB_PASS=your_password
-     DB_NAME=pm_system
-     JWT_SECRET=your_jwt_secret
+     DB_NAME=PMSystemDB
+     JWT_SECRET=<chuỗi ngẫu nhiên dài, tạo bằng lệnh dưới>
      ```
+     Tạo `JWT_SECRET`: `node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"`
+   - Database mới (chưa có dữ liệu): `mysql -u root -p < database/schema.sql`
+     (tạo đủ bảng và tài khoản `admin` / `admin123` — đổi mật khẩu ngay).
    - Run the server:
      ```bash
      npm run dev
@@ -69,6 +72,19 @@ A comprehensive Preventive Maintenance (PM) Management System designed for effic
    npm run dev
    ```
    - Access the application at `http://localhost:5173`.
+
+## 🚚 Sao lưu & chuyển server
+
+**Máy cũ:** chạy `backup.bat` → tạo thư mục `backups\<ngày_giờ>\` gồm `database.sql` (toàn bộ dữ liệu) và `uploads\` (ảnh).
+Nên chạy định kỳ để có bản sao lưu. Thư mục `backups/` chứa dữ liệu thật nên không đưa lên git.
+
+**Máy mới:**
+1. Cài Node.js và MySQL Server 8.
+2. `git clone` repo, chạy `npm install` trong `server/` và `client/`.
+3. Chép file `server\.env` từ máy cũ sang (sửa `DB_PASS` nếu MySQL máy mới dùng mật khẩu khác).
+   Giữ nguyên `JWT_SECRET` thì người dùng không bị đăng xuất.
+4. Chép thư mục `backups\<ngày_giờ>\` sang, rồi chạy `restore.bat backups\<ngày_giờ>`.
+5. Chạy `Start_backend.bat` và `Start_fontend.bat`.
 
 ## 📂 Project Structure
 

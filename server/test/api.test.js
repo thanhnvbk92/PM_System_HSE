@@ -165,6 +165,40 @@ test('Lỗi SQL không lộ chi tiết DB', async () => {
     assert.doesNotMatch(dup.body.error, /Duplicate entry|equipment\./);
 });
 
+test('Ảnh /uploads cần đăng nhập; cookie từ login dùng được cho thẻ <img>', async () => {
+    assert.equal((await fetch(`${BASE}/uploads/khong-co.jpg`)).status, 401);
+    assert.equal((await fetch(`${BASE}/uploads/khong-co.jpg`, { headers: { Authorization: `Bearer ${token}` } })).status, 404);
+
+    const login = await fetch(`${BASE}/api/auth/login`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: 'admin', password: 'admin123' })
+    });
+    assert.equal(login.status, 200);
+    const cookie = login.headers.get('set-cookie').split(';')[0];
+    assert.match(cookie, /^pms_token=/);
+    assert.equal((await fetch(`${BASE}/uploads/khong-co.jpg`, { headers: { Cookie: cookie } })).status, 404, 'cookie phải qua được kiểm tra đăng nhập');
+});
+
+test('Upload: ảnh thật thì lưu được, file không phải ảnh thì báo lỗi rõ ràng', async () => {
+    const send = async (blob, name) => {
+        const form = new FormData();
+        form.append('image', blob, name);
+        const res = await fetch(`${BASE}/api/upload`, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: form });
+        return { status: res.status, body: await res.json() };
+    };
+    // PNG 1x1 hợp lệ
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+    const ok = await send(new Blob([png], { type: 'image/png' }), 'a.png');
+    assert.equal(ok.status, 200);
+    assert.match(ok.body.url, /^\/uploads\/.+\.jpg$/);
+    assert.equal((await fetch(BASE + ok.body.url, { headers: { Authorization: `Bearer ${token}` } })).status, 200);
+    fs.rmSync(path.join(__dirname, '..', ok.body.url), { force: true });
+
+    const bad = await send(new Blob(['%PDF-1.4 khong phai anh'], { type: 'application/pdf' }), 'a.pdf');
+    assert.equal(bad.status, 500);
+    assert.match(bad.body.error, /không phải ảnh/);
+});
+
 test('Sai mật khẩu 5 lần thì bị khóa đăng nhập tạm thời', async () => {
     const tryLogin = () => api('POST', '/api/auth/login', { username: 'admin', password: 'sai-mat-khau' }, false);
     for (let i = 0; i < 5; i++) assert.equal((await tryLogin()).status, 401);

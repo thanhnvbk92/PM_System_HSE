@@ -129,7 +129,7 @@ const SpareParts = () => {
             });
             setNewPart({ ...newPart, image_url: res.data.url });
         } catch (err) {
-            alert("Lỗi upload ảnh");
+            alert("Lỗi upload ảnh: " + (err.response?.data?.error || err.message));
         }
     };
 
@@ -454,6 +454,7 @@ const SpareParts = () => {
                                                 <div style={{ fontSize: '0.85rem', color: '#64748b' }}>Click to upload image</div>
                                                 <input
                                                     type="file"
+                                                    accept="image/*"
                                                     onChange={handleImageUpload}
                                                     style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: '100%', opacity: 0, cursor: 'pointer' }}
                                                 />

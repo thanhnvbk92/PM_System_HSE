@@ -1,7 +1,7 @@
 ﻿import React, { useEffect, useState, useMemo, useRef } from 'react';
 import axios from 'axios';
 import { Plus, Search, Warehouse, MapPin, Monitor, Printer, Camera, Download, Upload, X, Check, Zap, Maximize, Wrench, History, Filter, ShieldCheck } from 'lucide-react';
-import { Html5Qrcode, Html5QrcodeSupportedFormats } from 'html5-qrcode';
+import { useBarcodeScanner } from '../components/useBarcodeScanner';
 import Papa from 'papaparse';
 import { useLanguage } from '../context/LanguageContext';
 
@@ -20,13 +20,8 @@ const Equipment = () => {
     const [loading, setLoading] = useState(true);
     const [visibleCount, setVisibleCount] = useState(60);
 
-    // Scanner State
-    const [scanning, setScanning] = useState(false);
-    const [qrScanner, setQrScanner] = useState(null);
-    const [cameraCapabilities, setCameraCapabilities] = useState(null);
-    const [zoomValue, setZoomValue] = useState(1);
-    const [isTorchOn, setIsTorchOn] = useState(false);
-    const captureInputRef = useRef(null);
+    // Scanner: quét mã bằng camera -> điền vào ô tìm kiếm
+    const scanner = useBarcodeScanner(code => setSearchTerm(code));
 
     // Form State
     const [newEq, setNewEq] = useState({
@@ -315,151 +310,10 @@ const Equipment = () => {
             });
             setNewEq({ ...newEq, image_url: res.data.url });
         } catch (err) {
-            alert(t('error_upload_image'));
+            alert(t('error_upload_image') + ': ' + (err.response?.data?.error || err.message));
         }
     };
 
-
-    // Scanner Logic
-    const barcodeFormats = [
-        Html5QrcodeSupportedFormats.QR_CODE,
-        Html5QrcodeSupportedFormats.DATA_MATRIX,
-        Html5QrcodeSupportedFormats.CODE_128,
-        Html5QrcodeSupportedFormats.CODE_39,
-        Html5QrcodeSupportedFormats.CODE_93,
-        Html5QrcodeSupportedFormats.EAN_13,
-        Html5QrcodeSupportedFormats.EAN_8,
-        Html5QrcodeSupportedFormats.ITF,
-        Html5QrcodeSupportedFormats.UPC_A,
-        Html5QrcodeSupportedFormats.UPC_E,
-    ];
-
-    const detectBarcodeFromImage = async (file) => {
-        if (!('BarcodeDetector' in window)) return null;
-
-        try {
-            const detector = new window.BarcodeDetector({
-                formats: ['qr_code', 'data_matrix', 'code_128', 'code_39', 'code_93', 'ean_13', 'ean_8', 'itf', 'upc_a', 'upc_e']
-            });
-            const bitmap = await createImageBitmap(file);
-            try {
-                const barcodes = await detector.detect(bitmap);
-                return barcodes?.[0]?.rawValue || null;
-            } finally {
-                bitmap.close?.();
-            }
-        } catch (err) {
-            console.warn("Native barcode detect skipped:", err);
-            return null;
-        }
-    };
-
-    const scanCapturedImage = async (file, onDecoded) => {
-        if (!file) return;
-        const tempId = `equipment-capture-reader-${Date.now()}`;
-        const tempEl = document.createElement('div');
-        tempEl.id = tempId;
-        tempEl.style.display = 'none';
-        document.body.appendChild(tempEl);
-
-        const scanner = new Html5Qrcode(tempId, {
-            formatsToSupport: barcodeFormats,
-            experimentalFeatures: { useBarCodeDetectorIfSupported: true }
-        });
-        try {
-            const decodedText = await detectBarcodeFromImage(file) || await scanner.scanFile(file, false);
-            onDecoded(decodedText.trim());
-        } catch (err) {
-            console.error("Image scan error:", err);
-            alert("Camera Error: " + (err.message || err));
-        } finally {
-            try { await scanner.clear(); } catch { }
-            tempEl.remove();
-        }
-    };
-
-    const handleCapturedScan = async (e) => {
-        const file = e.target.files?.[0];
-        e.target.value = '';
-        await scanCapturedImage(file, setSearchTerm);
-    };
-
-    const handleCameraButtonClick = () => {
-        if (scanning) {
-            setScanning(false);
-            return;
-        }
-
-        if (window.isSecureContext) {
-            setScanning(true);
-        } else {
-            captureInputRef.current?.click();
-        }
-    };
-
-    useEffect(() => {
-        if (scanning) {
-            const html5QrCode = new Html5Qrcode("search-reader");
-            setQrScanner(html5QrCode);
-
-            const config = {
-                fps: 20,
-                qrbox: { width: 280, height: 280 },
-                formatsToSupport: barcodeFormats,
-                experimentalFeatures: { useBarCodeDetectorIfSupported: true }
-            };
-
-            const startScanner = async () => {
-                try {
-                    await html5QrCode.start(
-                        { facingMode: "environment" },
-                        config,
-                        (decodedText) => {
-                            setScanning(false);
-                            html5QrCode.stop();
-                            setSearchTerm(decodedText);
-                        },
-                        (errorMessage) => { }
-                    );
-                    const capabilities = html5QrCode.getRunningTrackCapabilities();
-                    setCameraCapabilities(capabilities);
-                    if (capabilities.zoom) setZoomValue(capabilities.zoom.min);
-                } catch (err) {
-                    console.error("Scanner Error:", err);
-                    alert("Camera Error: " + (err.message || err));
-                    setScanning(false);
-                }
-            };
-            startScanner();
-            return () => {
-                if (html5QrCode.isScanning) html5QrCode.stop().catch(e => console.error(e));
-            };
-        } else {
-            setQrScanner(null);
-            setCameraCapabilities(null);
-            setIsTorchOn(false);
-        }
-    }, [scanning]);
-
-    const handleZoomChange = async (e) => {
-        const val = parseFloat(e.target.value);
-        setZoomValue(val);
-        if (qrScanner && qrScanner.isScanning) {
-            try {
-                await qrScanner.applyVideoConstraints({ advanced: [{ zoom: val }] });
-            } catch (err) { console.error("Zoom apply error:", err); }
-        }
-    };
-
-    const toggleTorch = async () => {
-        const newState = !isTorchOn;
-        setIsTorchOn(newState);
-        if (qrScanner && qrScanner.isScanning) {
-            try {
-                await qrScanner.applyVideoConstraints({ advanced: [{ torch: newState }] });
-            } catch (err) { console.error("Torch apply error:", err); }
-        }
-    };
 
     const handleExportCSV = () => {
         if (!items || items.length === 0) {
@@ -803,20 +657,13 @@ const Equipment = () => {
                                 className="search-input"
                             />
                             <button
-                                className={`scan-btn ${scanning ? 'active' : ''}`}
-                                onClick={handleCameraButtonClick}
+                                className={`scan-btn ${scanner.scanning ? 'active' : ''}`}
+                                onClick={scanner.toggle}
                                 title="Quét mã QR/Barcode"
                             >
                                 <Camera size={24} />
                             </button>
-                            <input
-                                ref={captureInputRef}
-                                type="file"
-                                accept="image/*"
-                                capture="environment"
-                                style={{ display: 'none' }}
-                                onChange={handleCapturedScan}
-                            />
+                            {scanner.captureInput}
                         </div>
 
                         <div className="search-stats">
@@ -895,30 +742,7 @@ const Equipment = () => {
                         )}
                     </div>
 
-                    {scanning && (
-                        <div className="scanner-viewfinder">
-                            <div id="search-reader" style={{ width: '100%', minHeight: '320px', background: '#000' }}></div>
-                            <div className="scanner-controls">
-                                {cameraCapabilities?.zoom && (
-                                    <div className="control-row zoom-control">
-                                        <Maximize size={18} color="white" />
-                                        <input
-                                            type="range"
-                                            min={cameraCapabilities.zoom.min}
-                                            max={cameraCapabilities.zoom.max}
-                                            step={0.1}
-                                            value={zoomValue}
-                                            onChange={handleZoomChange}
-                                        />
-                                        <span className="zoom-text">{zoomValue.toFixed(1)}x</span>
-                                    </div>
-                                )}
-                                <button className={`torch-btn ${isTorchOn ? 'on' : ''}`} onClick={toggleTorch}>
-                                    <Zap size={24} />
-                                </button>
-                            </div>
-                        </div>
-                    )}
+                    {scanner.view}
                 </div>
 
                 <table>
@@ -1175,7 +999,7 @@ const Equipment = () => {
 
                             <div className="form-group">
                                 <label>{t('illustration_image')}</label>
-                                <input type="file" onChange={handleImageUpload} className="input-field" style={{ fontSize: '0.8rem' }} />
+                                <input type="file" accept="image/*" onChange={handleImageUpload} className="input-field" style={{ fontSize: '0.8rem' }} />
                             </div>
 
                             {!newEq.is_bulk && (

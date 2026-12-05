@@ -10,11 +10,14 @@ export const AuthProvider = ({ children }) => {
     useEffect(() => {
         const token = localStorage.getItem('pms_token');
         const storedUser = localStorage.getItem('pms_user');
-        if (token && storedUser) {
-            setUser(JSON.parse(storedUser));
-            axios.defaults.headers.common['Authorization'] = `Bearer ${token}`;
+        if (!token || !storedUser) {
+            setLoading(false);
+            return;
         }
-        setLoading(false);
+        setUser(JSON.parse(storedUser));
+        axios.defaults.headers.common['Authorization'] = `Bearer ${token}`;
+        // Lấy cookie đăng nhập để thẻ <img> tải được ảnh trong /uploads (token hết hạn thì interceptor đăng xuất)
+        axios.post('/api/auth/session').catch(() => { }).finally(() => setLoading(false));
     }, []);
 
     const login = (token, userData) => {
@@ -25,6 +28,7 @@ export const AuthProvider = ({ children }) => {
     };
 
     const logout = () => {
+        axios.post('/api/auth/logout').catch(() => { });
         localStorage.removeItem('pms_token');
         localStorage.removeItem('pms_user');
         setUser(null);

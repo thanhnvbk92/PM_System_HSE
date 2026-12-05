@@ -19,21 +19,27 @@ if (!SECRET_KEY) {
 app.use(cors({ origin: '*' }));
 app.use(express.json());
 
-// Thiết lập static route cho thư mục uploads
-app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
 
 // Cấu hình Multer dùng bộ nhớ tạm để Sharp xử lý
-const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 15 * 1024 * 1024 } });
+// 25MB: đủ cho ảnh gốc từ camera điện thoại độ phân giải cao
+const UPLOAD_MAX_MB = 25;
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: UPLOAD_MAX_MB * 1024 * 1024 } });
 
 // Nén, resize ảnh và lưu vào uploads/, trả về URL công khai
 const saveImage = async (buffer, prefix = '') => {
     const fileName = `${prefix}${Date.now()}-${crypto.randomInt(1e9)}.jpg`;
     const uploadPath = path.join(__dirname, 'uploads');
     fs.mkdirSync(uploadPath, { recursive: true });
-    await sharp(buffer)
-        .resize(1200, 1200, { fit: 'inside', withoutEnlargement: true })
-        .toFormat('jpeg', { quality: 80 })
-        .toFile(path.join(uploadPath, fileName));
+    try {
+        await sharp(buffer)
+            .rotate() // xoay theo EXIF: ảnh chụp dọc từ điện thoại không bị nằm ngang
+            .resize(1200, 1200, { fit: 'inside', withoutEnlargement: true })
+            .toFormat('jpeg', { quality: 80 })
+            .toFile(path.join(uploadPath, fileName));
+    } catch (e) {
+        console.error('[UPLOAD] sharp:', e.message);
+        throw new Error('File không phải ảnh hợp lệ (nhận JPG, PNG, WEBP, GIF, TIFF).');
+    }
     return `/uploads/${fileName}`;
 };
 
@@ -116,8 +122,19 @@ const ensureUnsignedStationForLine = async (connection, lineId) => {
     return stationId;
 };
 // Middleware bảo mật mới dùng JWT
+// Thẻ <img> không gửi được header Authorization, nên token còn được lưu trong cookie httpOnly
+const AUTH_COOKIE = 'pms_token';
+const readCookie = (req, name) => {
+    for (const part of (req.headers.cookie || '').split(';')) {
+        const [k, ...v] = part.trim().split('=');
+        if (k === name) return decodeURIComponent(v.join('='));
+    }
+    return null;
+};
+const setAuthCookie = (res, token) => res.cookie(AUTH_COOKIE, token, { httpOnly: true, sameSite: 'lax', maxAge: 24 * 60 * 60 * 1000, path: '/' });
+
 const authMiddleware = async (req, res, next) => {
-    const token = req.headers['authorization']?.split(' ')[1];
+    const token = req.headers['authorization']?.split(' ')[1] || readCookie(req, AUTH_COOKIE);
     if (!token) return res.status(401).json({ error: 'Truy cập bị từ chối' });
 
     try {
@@ -216,6 +233,7 @@ app.post('/api/auth/login', async (req, res) => {
         }
 
         const token = jwt.sign({ id: user.id, username: user.username, role: user.role, employee_id: user.employee_id, position: user.position, department: user.department, full_name: user.full_name }, SECRET_KEY, { expiresIn: '1d' });
+        setAuthCookie(res, token);
         res.json({ token, user: { id: user.id, username: user.username, role: user.role, full_name: user.full_name, employee_id: user.employee_id, position: user.position, department: user.department } });
     } catch (e) {
         console.error(`[AUTH] Lỗi hệ thống:`, e.message);
@@ -223,8 +241,22 @@ app.post('/api/auth/login', async (req, res) => {
     }
 });
 
-// Mọi API khai báo bên dưới đều yêu cầu đăng nhập (chỉ register/login ở trên là công khai)
+app.post('/api/auth/logout', (req, res) => {
+    res.clearCookie(AUTH_COOKIE, { path: '/' });
+    res.json({ message: 'OK' });
+});
+
+// Mọi API khai báo bên dưới đều yêu cầu đăng nhập (chỉ register/login/logout ở trên là công khai)
 app.use('/api', authMiddleware);
+
+// Ảnh upload (thiết bị, biên bản, giấy ra cổng) chỉ xem được khi đã đăng nhập
+app.use('/uploads', authMiddleware, express.static(path.join(__dirname, 'uploads')));
+
+// Người dùng đã đăng nhập từ trước (chỉ có token trong localStorage): cấp cookie để xem được ảnh
+app.post('/api/auth/session', (req, res) => {
+    setAuthCookie(res, req.headers['authorization']?.split(' ')[1] || readCookie(req, AUTH_COOKIE));
+    res.json({ ok: true });
+});
 
 app.get('/api/admin/users', adminAuth, async (req, res) => {
     try {
@@ -1101,7 +1133,7 @@ app.post('/api/maintenance', authMiddleware, async (req, res) => {
 
 // Lỗi từ middleware (vd: file upload quá 15MB) trả về JSON thay vì trang HTML
 app.use((err, req, res, next) => {
-    if (err.code === 'LIMIT_FILE_SIZE') return res.status(413).json({ error: 'File quá lớn (tối đa 15MB)' });
+    if (err.code === 'LIMIT_FILE_SIZE') return res.status(413).json({ error: `File quá lớn (tối đa ${UPLOAD_MAX_MB}MB)` });
     sendError(res, err, err.status || 500);
 });
 

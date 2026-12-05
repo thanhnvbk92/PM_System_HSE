@@ -1,7 +1,7 @@
 import React, { useEffect, useState, useRef } from 'react';
 import axios from 'axios';
 import { ArrowUpRight, ArrowDownLeft, Printer, ScanLine, X, Trash2, Camera, ClipboardList, User, Briefcase, FileText, UserCheck, Download, Search, Zap, Maximize, ShieldCheck, CheckCircle, Truck, Plus, Calendar } from 'lucide-react';
-import { Html5Qrcode, Html5QrcodeSupportedFormats } from 'html5-qrcode';
+import { useBarcodeScanner } from '../components/useBarcodeScanner';
 import Papa from 'papaparse';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
@@ -27,13 +27,8 @@ const Transactions = () => {
     const [scanCode, setScanCode] = useState('');
     const [scannedItems, setScannedItems] = useState([]);
     const [searchResults, setSearchResults] = useState([]);
-    const [scanning, setScanning] = useState(false);
-    const [qrScanner, setQrScanner] = useState(null);
-    const [cameraCapabilities, setCameraCapabilities] = useState(null);
-    const [zoomValue, setZoomValue] = useState(1);
-    const [isTorchOn, setIsTorchOn] = useState(false);
     const scanInputRef = useRef(null);
-    const captureInputRef = useRef(null);
+    const scanner = useBarcodeScanner(code => triggerSearch(code));
 
     // Calibration Modal State
     const [showCalibModal, setShowCalibModal] = useState(false);
@@ -95,10 +90,10 @@ const Transactions = () => {
 
     // Focus input continually for barcode scanner
     useEffect(() => {
-        if (showModal && scanInputRef.current && !scanning) {
+        if (showModal && scanInputRef.current && !scanner.scanning) {
             scanInputRef.current.focus();
         }
-    }, [showModal, scanCode, scanning]);
+    }, [showModal, scanCode, scanner.scanning]);
 
     const triggerSearch = async (codeStr) => {
         if (!codeStr.trim()) return;
@@ -120,164 +115,6 @@ const Transactions = () => {
     const handleScan = async (e) => {
         e.preventDefault();
         await triggerSearch(scanCode);
-    };
-
-    const barcodeFormats = [
-        Html5QrcodeSupportedFormats.QR_CODE,
-        Html5QrcodeSupportedFormats.DATA_MATRIX,
-        Html5QrcodeSupportedFormats.CODE_128,
-        Html5QrcodeSupportedFormats.CODE_39,
-        Html5QrcodeSupportedFormats.CODE_93,
-        Html5QrcodeSupportedFormats.EAN_13,
-        Html5QrcodeSupportedFormats.EAN_8,
-        Html5QrcodeSupportedFormats.ITF,
-        Html5QrcodeSupportedFormats.UPC_A,
-        Html5QrcodeSupportedFormats.UPC_E,
-    ];
-
-    const detectBarcodeFromImage = async (file) => {
-        if (!('BarcodeDetector' in window)) return null;
-
-        try {
-            const detector = new window.BarcodeDetector({
-                formats: ['qr_code', 'data_matrix', 'code_128', 'code_39', 'code_93', 'ean_13', 'ean_8', 'itf', 'upc_a', 'upc_e']
-            });
-            const bitmap = await createImageBitmap(file);
-            try {
-                const barcodes = await detector.detect(bitmap);
-                return barcodes?.[0]?.rawValue || null;
-            } finally {
-                bitmap.close?.();
-            }
-        } catch (err) {
-            console.warn("Native barcode detect skipped:", err);
-            return null;
-        }
-    };
-
-    const scanCapturedImage = async (file, onDecoded) => {
-        if (!file) return;
-        const tempId = `capture-reader-${Date.now()}`;
-        const tempEl = document.createElement('div');
-        tempEl.id = tempId;
-        tempEl.style.display = 'none';
-        document.body.appendChild(tempEl);
-
-        const scanner = new Html5Qrcode(tempId, {
-            formatsToSupport: barcodeFormats,
-            experimentalFeatures: { useBarCodeDetectorIfSupported: true }
-        });
-        try {
-            const decodedText = await detectBarcodeFromImage(file) || await scanner.scanFile(file, false);
-            await onDecoded(decodedText.trim());
-        } catch (err) {
-            console.error("Image scan error:", err);
-            alert((t('camera_error') || 'Camera Error') + ': ' + (err.message || err));
-        } finally {
-            try { await scanner.clear(); } catch { }
-            tempEl.remove();
-        }
-    };
-
-    const handleCapturedScan = async (e) => {
-        const file = e.target.files?.[0];
-        e.target.value = '';
-        await scanCapturedImage(file, triggerSearch);
-    };
-
-    const handleCameraButtonClick = () => {
-        if (scanning) {
-            setScanning(false);
-            return;
-        }
-
-        if (window.isSecureContext) {
-            setScanning(true);
-        } else {
-            captureInputRef.current?.click();
-        }
-    };
-
-    useEffect(() => {
-        if (scanning) {
-            const html5QrCode = new Html5Qrcode("reader");
-            setQrScanner(html5QrCode);
-
-            const config = {
-                fps: 20,
-                qrbox: { width: 280, height: 280 },
-                formatsToSupport: barcodeFormats,
-                experimentalFeatures: {
-                    useBarCodeDetectorIfSupported: true
-                }
-            };
-
-            const startScanner = async () => {
-                try {
-                    await html5QrCode.start(
-                        { facingMode: "environment" },
-                        config,
-                        (decodedText) => {
-                            setScanning(false);
-                            html5QrCode.stop();
-                            triggerSearch(decodedText);
-                        },
-                        (errorMessage) => { }
-                    );
-
-                    // Lấy khả năng của camera (Zoom, Flash)
-                    const capabilities = html5QrCode.getRunningTrackCapabilities();
-                    setCameraCapabilities(capabilities);
-                    if (capabilities.zoom) {
-                        setZoomValue(capabilities.zoom.min);
-                    }
-                } catch (err) {
-                    console.error("Camera start error:", err);
-                    alert(`${t('camera_error') || 'Camera Error'}: ${err.message || err}\n\nLƯU Ý: Trình duyệt thường chặn Camera trên HTTP (không phải localhost). Vui lòng dùng HTTPS hoặc cấu hình chrome://flags.`);
-                    setScanning(false);
-                }
-            };
-
-            startScanner();
-
-            return () => {
-                if (html5QrCode.isScanning) {
-                    html5QrCode.stop().catch(e => console.error(e));
-                }
-            };
-        } else {
-            setQrScanner(null);
-            setCameraCapabilities(null);
-            setIsTorchOn(false);
-        }
-    }, [scanning]);
-
-    const handleZoomChange = async (e) => {
-        const val = parseFloat(e.target.value);
-        setZoomValue(val);
-        if (qrScanner && qrScanner.isScanning) {
-            try {
-                await qrScanner.applyVideoConstraints({
-                    advanced: [{ zoom: val }]
-                });
-            } catch (err) {
-                console.error("Zoom apply error:", err);
-            }
-        }
-    };
-
-    const toggleTorch = async () => {
-        const newTorchState = !isTorchOn;
-        setIsTorchOn(newTorchState);
-        if (qrScanner && qrScanner.isScanning) {
-            try {
-                await qrScanner.applyVideoConstraints({
-                    advanced: [{ torch: newTorchState }]
-                });
-            } catch (err) {
-                console.error("Torch apply error:", err);
-            }
-        }
     };
 
     const confirmAdd = (eq) => {
@@ -439,7 +276,7 @@ const Transactions = () => {
             alert(t('upload_evidence_success'));
             fetchData();
         } catch (e) {
-            alert(t('upload_evidence_error') + e.message);
+            alert(t('upload_evidence_error') + (e.response?.data?.error || e.message));
         }
     };
 
@@ -1327,7 +1164,7 @@ const Transactions = () => {
                                                         ))}
                                                         <label style={{ cursor: 'pointer', background: '#f1f5f9', width: '24px', height: '24px', borderRadius: '4px', display: 'flex', alignItems: 'center', justifyContent: 'center', border: '1px dashed #cbd5e1' }} title="Thêm ảnh Biên bản">
                                                             <Plus size={14} color="#64748b" />
-                                                            <input type="file" style={{ display: 'none' }} onChange={e => handleUploadEvidence(b.batch_code, 'delivery', e.target.files[0])} />
+                                                            <input type="file" accept="image/*" style={{ display: 'none' }} onChange={e => handleUploadEvidence(b.batch_code, 'delivery', e.target.files[0])} />
                                                         </label>
                                                     </div>
                                                 </div>
@@ -1352,7 +1189,7 @@ const Transactions = () => {
                                                             ))}
                                                             <label style={{ cursor: 'pointer', background: '#f1f5f9', width: '24px', height: '24px', borderRadius: '4px', display: 'flex', alignItems: 'center', justifyContent: 'center', border: '1px dashed #cbd5e1' }} title="Thêm ảnh Giấy ra cổng">
                                                                 <Plus size={14} color="#64748b" />
-                                                                <input type="file" style={{ display: 'none' }} onChange={e => handleUploadEvidence(b.batch_code, 'gatepass', e.target.files[0])} />
+                                                                <input type="file" accept="image/*" style={{ display: 'none' }} onChange={e => handleUploadEvidence(b.batch_code, 'gatepass', e.target.files[0])} />
                                                             </label>
                                                         </div>
                                                     </div>
@@ -1561,60 +1398,15 @@ const Transactions = () => {
                                         className="input-field"
                                         style={{ flex: 1, padding: '1rem', fontSize: '1.2rem', borderColor: '#3b82f6', borderWidth: '2px' }}
                                     />
-                                    <button type="button" className="btn" onClick={handleCameraButtonClick} style={{ backgroundColor: scanning ? '#ef4444' : '#1e293b', color: 'white', padding: '0 1rem' }}>
+                                    <button type="button" className="btn" onClick={scanner.toggle} style={{ backgroundColor: scanner.scanning ? '#ef4444' : '#1e293b', color: 'white', padding: '0 1rem' }}>
                                         <Camera size={24} />
                                     </button>
-                                    <input
-                                        ref={captureInputRef}
-                                        type="file"
-                                        accept="image/*"
-                                        capture="environment"
-                                        style={{ display: 'none' }}
-                                        onChange={handleCapturedScan}
-                                    />
+                                    {scanner.captureInput}
                                 </div>
                                 <button type="submit" style={{ display: 'none' }}>Scan</button>
                             </form>
 
-                            {scanning && (
-                                <div style={{ marginBottom: '1.5rem', borderRadius: '12px', overflow: 'hidden', border: '2px solid #3b82f6', position: 'relative', background: '#000' }}>
-                                    <div id="reader" style={{ width: '100%', minHeight: '300px' }}></div>
-
-                                    {/* Overlay Controls */}
-                                    <div style={{ position: 'absolute', bottom: '1rem', left: '1rem', right: '1rem', display: 'flex', flexDirection: 'column', gap: '1rem', zIndex: 10 }}>
-                                        {cameraCapabilities?.zoom && (
-                                            <div style={{ background: 'rgba(0,0,0,0.6)', padding: '0.75rem', borderRadius: '12px', display: 'flex', alignItems: 'center', gap: '1rem' }}>
-                                                <Maximize size={20} color="white" />
-                                                <input
-                                                    type="range"
-                                                    min={cameraCapabilities.zoom.min}
-                                                    max={cameraCapabilities.zoom.max}
-                                                    step={0.1}
-                                                    value={zoomValue}
-                                                    onChange={handleZoomChange}
-                                                    style={{ flex: 1, height: '6px', borderRadius: '3px' }}
-                                                />
-                                                <span style={{ color: 'white', fontSize: '0.8rem', minWidth: '35px' }}>{zoomValue.toFixed(1)}x</span>
-                                            </div>
-                                        )}
-
-                                        <div style={{ display: 'flex', justifyContent: 'center' }}>
-                                            <button
-                                                type="button"
-                                                onClick={toggleTorch}
-                                                style={{
-                                                    width: '50px', height: '50px', borderRadius: '25px',
-                                                    background: isTorchOn ? '#fbbf24' : 'rgba(255,255,255,0.2)',
-                                                    border: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center',
-                                                    boxShadow: '0 4px 12px rgba(0,0,0,0.3)', transition: 'all 0.2s'
-                                                }}
-                                            >
-                                                <Zap size={24} color={isTorchOn ? '#000' : '#fff'} fill={isTorchOn ? '#000' : 'none'} />
-                                            </button>
-                                        </div>
-                                    </div>
-                                </div>
-                            )}
+                            {scanner.view}
 
                             {searchResults.length > 0 && (
                                 <div style={{ marginBottom: '1.5rem', border: '1px solid #3b82f6', padding: '1rem', borderRadius: '8px', background: '#eff6ff' }}>

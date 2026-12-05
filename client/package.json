@@ -4,7 +4,9 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
+    "dev": "vite --mode https --port 5173",
+    "dev:https": "vite --mode https --port 5173",
+    "dev:http": "vite --mode http --port 9999",
     "build": "tsc && vite build",
     "preview": "vite preview"
   },

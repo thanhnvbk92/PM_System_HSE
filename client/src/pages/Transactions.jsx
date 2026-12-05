@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useRef } from 'react';
 import axios from 'axios';
-import { ArrowUpRight, ArrowDownLeft, Printer, ScanLine, X, Trash2, Camera, ClipboardList, User, Briefcase, FileText, UserCheck, Download, Search, Zap, Maximize, ShieldCheck } from 'lucide-react';
+import { ArrowUpRight, ArrowDownLeft, Printer, ScanLine, X, Trash2, Camera, ClipboardList, User, Briefcase, FileText, UserCheck, Download, Search, Zap, Maximize, ShieldCheck, CheckCircle, Truck, Plus, Calendar } from 'lucide-react';
 import { Html5Qrcode, Html5QrcodeSupportedFormats } from 'html5-qrcode';
 import Papa from 'papaparse';
 import { useAuth } from '../context/AuthContext';
@@ -33,10 +33,14 @@ const Transactions = () => {
     const [zoomValue, setZoomValue] = useState(1);
     const [isTorchOn, setIsTorchOn] = useState(false);
     const scanInputRef = useRef(null);
+    const captureInputRef = useRef(null);
 
     // Calibration Modal State
     const [showCalibModal, setShowCalibModal] = useState(false);
     const [calibItem, setCalibItem] = useState(null);
+
+    // Evidence View Modal
+    const [selectedEvidence, setSelectedEvidence] = useState(null);
 
     const fetchData = async () => {
         const [resTx, resContacts] = await Promise.all([
@@ -118,6 +122,82 @@ const Transactions = () => {
         await triggerSearch(scanCode);
     };
 
+    const barcodeFormats = [
+        Html5QrcodeSupportedFormats.QR_CODE,
+        Html5QrcodeSupportedFormats.DATA_MATRIX,
+        Html5QrcodeSupportedFormats.CODE_128,
+        Html5QrcodeSupportedFormats.CODE_39,
+        Html5QrcodeSupportedFormats.CODE_93,
+        Html5QrcodeSupportedFormats.EAN_13,
+        Html5QrcodeSupportedFormats.EAN_8,
+        Html5QrcodeSupportedFormats.ITF,
+        Html5QrcodeSupportedFormats.UPC_A,
+        Html5QrcodeSupportedFormats.UPC_E,
+    ];
+
+    const detectBarcodeFromImage = async (file) => {
+        if (!('BarcodeDetector' in window)) return null;
+
+        try {
+            const detector = new window.BarcodeDetector({
+                formats: ['qr_code', 'data_matrix', 'code_128', 'code_39', 'code_93', 'ean_13', 'ean_8', 'itf', 'upc_a', 'upc_e']
+            });
+            const bitmap = await createImageBitmap(file);
+            try {
+                const barcodes = await detector.detect(bitmap);
+                return barcodes?.[0]?.rawValue || null;
+            } finally {
+                bitmap.close?.();
+            }
+        } catch (err) {
+            console.warn("Native barcode detect skipped:", err);
+            return null;
+        }
+    };
+
+    const scanCapturedImage = async (file, onDecoded) => {
+        if (!file) return;
+        const tempId = `capture-reader-${Date.now()}`;
+        const tempEl = document.createElement('div');
+        tempEl.id = tempId;
+        tempEl.style.display = 'none';
+        document.body.appendChild(tempEl);
+
+        const scanner = new Html5Qrcode(tempId, {
+            formatsToSupport: barcodeFormats,
+            experimentalFeatures: { useBarCodeDetectorIfSupported: true }
+        });
+        try {
+            const decodedText = await detectBarcodeFromImage(file) || await scanner.scanFile(file, false);
+            await onDecoded(decodedText.trim());
+        } catch (err) {
+            console.error("Image scan error:", err);
+            alert((t('camera_error') || 'Camera Error') + ': ' + (err.message || err));
+        } finally {
+            try { await scanner.clear(); } catch { }
+            tempEl.remove();
+        }
+    };
+
+    const handleCapturedScan = async (e) => {
+        const file = e.target.files?.[0];
+        e.target.value = '';
+        await scanCapturedImage(file, triggerSearch);
+    };
+
+    const handleCameraButtonClick = () => {
+        if (scanning) {
+            setScanning(false);
+            return;
+        }
+
+        if (window.isSecureContext) {
+            setScanning(true);
+        } else {
+            captureInputRef.current?.click();
+        }
+    };
+
     useEffect(() => {
         if (scanning) {
             const html5QrCode = new Html5Qrcode("reader");
@@ -126,13 +206,7 @@ const Transactions = () => {
             const config = {
                 fps: 20,
                 qrbox: { width: 280, height: 280 },
-                formatsToSupport: [
-                    Html5QrcodeSupportedFormats.QR_CODE,
-                    Html5QrcodeSupportedFormats.DATA_MATRIX,
-                    Html5QrcodeSupportedFormats.CODE_128,
-                    Html5QrcodeSupportedFormats.CODE_39,
-                    Html5QrcodeSupportedFormats.EAN_13,
-                ],
+                formatsToSupport: barcodeFormats,
                 experimentalFeatures: {
                     useBarCodeDetectorIfSupported: true
                 }
@@ -151,7 +225,7 @@ const Transactions = () => {
                         (errorMessage) => { }
                     );
 
-                    // Lấy khả năng của camera (Zoom, Flash)
+                    // Láº¥y kháº£ nÄƒng cá»§a camera (Zoom, Flash)
                     const capabilities = html5QrCode.getRunningTrackCapabilities();
                     setCameraCapabilities(capabilities);
                     if (capabilities.zoom) {
@@ -159,7 +233,7 @@ const Transactions = () => {
                     }
                 } catch (err) {
                     console.error("Camera start error:", err);
-                    alert(`${t('camera_error') || 'Camera Error'}: ${err.message || err}\n\nLƯU Ý: Trình duyệt thường chặn Camera trên HTTP (không phải localhost). Vui lòng dùng HTTPS hoặc cấu hình chrome://flags.`);
+                    alert(`${t('camera_error') || 'Camera Error'}: ${err.message || err}\n\nLÆ¯U Ã: TrÃ¬nh duyá»‡t thÆ°á»ng cháº·n Camera trÃªn HTTP (khÃ´ng pháº£i localhost). Vui lÃ²ng dÃ¹ng HTTPS hoáº·c cáº¥u hÃ¬nh chrome://flags.`);
                     setScanning(false);
                 }
             };
@@ -341,6 +415,16 @@ const Transactions = () => {
         printWindow.document.close();
     };
 
+    const handleUpdateExitDate = async (batchCode, date) => {
+        if (!date) return;
+        try {
+            await axios.put(`/api/transactions/batch/${batchCode}/gate_exit_date`, { date });
+            await fetchData();
+        } catch (e) {
+            alert('Lỗi cập nhật ngày: ' + e.message);
+        }
+    };
+
     const handleUploadEvidence = async (batchCode, type, file) => {
         if (!file) return;
         const formData = new FormData();
@@ -496,7 +580,7 @@ const Transactions = () => {
         const printContent = `
       <html>
         <head>
-          <title>Phiếu ${isImport ? 'Nhập' : 'Xuất'} Kho</title>
+          <title>Mã biên bản  ${log.batch_code || '---'}</title> 
           <style>
             @page { size: A4; margin: 10mm; }
             body { font-family: 'Times New Roman', serif; padding: 0; margin: 0; line-height: 1.3; color: #000; }
@@ -511,6 +595,8 @@ const Transactions = () => {
             .approval-table th, .approval-table td { border: 1px solid #000; padding: 8px; }
             .approval-table th { background-color: #f8f9fa; font-weight: bold; height: 35px; }
             .approval-table td { height: 120px; vertical-align: bottom; padding-bottom: 10px; font-weight: bold; }
+            th .vi { display: block; font-size: 13px; font-weight: bold; margin-bottom: 2px; }
+            th .en { display: block; font-size: 11px; font-weight: normal; font-style: italic; color: #4b5563; }
           </style>
         </head>
         <body>
@@ -522,7 +608,7 @@ const Transactions = () => {
               </div>
           </div>
           
-          <div class="info-text"><strong>Hôm nay (Today date):</strong> ${new Date(log.transaction_date).toLocaleString('vi-VN')}</div>
+          <div class="info-text"><strong>Hôm nay (Today date):</strong> ${new Date(log.gate_exit_date || log.transaction_date).toLocaleDateString('vi-VN')}</div>
           
           <div class="grid-2">
             <div>
@@ -577,10 +663,10 @@ const Transactions = () => {
           
           <table class="approval-table">
               <tr>
-                  <th>DESIGNED</th>
-                  <th>CHECKED 1</th>
-                  <th>CHECKED 2</th>
-                  <th>APPROVED</th>
+                  <th><span class="vi">DESIGNER</span><span class="en">(Người lập)</span></th>
+                  <th><span class="vi">CHECKER 01</span><span class="en">(Part Leader)</span></th>
+                  <th><span class="vi">CHECKER 02</span><span class="en">(Team Leader)</span></th>
+                  <th><span class="vi">APPROVAL</span><span class="en">(FSE)</span></th>
               </tr>
               <tr>
                   <td></td>
@@ -595,9 +681,7 @@ const Transactions = () => {
             <div>Bên nhận</div>
           </div>
 
-          <div style="position: fixed; bottom: 10mm; left: 10mm; font-size: 10px; color: #333; font-family: 'Times New Roman', serif;">
-            Mã biên bản (Report ID): <b>${log.batch_code || '---'}</b>
-          </div>
+        
 
           <script>
             window.onload = function() {
@@ -624,6 +708,7 @@ const Transactions = () => {
             trHtml += `
                 <tr style="font-size: 12px;">
                   <td style="text-align: center; height: 20px;">${l.equipment_name}</td>
+                  <td style="text-align: center; height: 20px;">${l.part_no || '---'}</td>
                   <td style="text-align: center;">${l.serial_no || '---'}</td>
                   <td style="text-align: center;">${l.unit || 'ea'}</td>
                   <td style="text-align: center;"><b>${Number(l.quantity)}</b></td>
@@ -635,7 +720,7 @@ const Transactions = () => {
         const printContent = `
       <html>
         <head>
-          <title>Giấy Đăng Ký Mang Hàng Ra Cổng</title>
+          <title>Mã biên bản ${log.batch_code || '---'}</title>          
           <style>
             @page { size: A4 portrait; margin: 10mm; }
             body { font-family: 'Times New Roman', serif; padding: 0; margin: 0; line-height: 1.3; color: #000; font-size: 13px; }
@@ -675,7 +760,7 @@ const Transactions = () => {
               <th style="width: 25%"><span class="vi">BP đăng ký</span><span class="en">Department register</span></th>
               <td style="width: 35%">PM-IVI</td>
               <th style="width: 20%"><span class="vi">Ngày đăng ký</span><span class="en">Date register</span></th>
-              <td style="width: 20%">${new Date(log.transaction_date).toLocaleDateString('vi-VN')}</td>
+              <td style="width: 20%">${new Date(log.gate_exit_date || log.transaction_date).toLocaleDateString('vi-VN')}</td>
             </tr>
             <tr>
               <th rowspan="3"><span class="vi">Mục đích xuất hàng</span><span class="en">Purpose output finish product</span></th>
@@ -701,19 +786,17 @@ const Transactions = () => {
             <thead>
               <tr>
                 <th rowspan="2" style="width: 25%;"><span class="vi">Tên hàng hóa/máy móc/..</span><span class="en">Goods, machine</span></th>
-                <th colspan="2" style="width: 40%;"><span class="vi">Số lượng</span><span class="en">Quantity</span></th>
+                <th rowspan="2" style="width: 25%;"><span class="vi">Part No</span><span class="en">Model</span></th>
+                <th rowspan="2" style="width: 25%;"><span class="vi">Serial No</span><span class="en">Serial No</span></th>
+                <th rowspan="2" style="width: 25%;"><span class="vi">Đơn vị tính</span><span class="en">Unit</span></th>
                 <th rowspan="2" style="width: 15%;"><span class="vi">Số lượng</span><span class="en">Quantity</span></th>
                 <th rowspan="2" style="width: 20%;"><span class="vi">Remark</span></th>
-              </tr>
-              <tr>
-                <th style="width: 25%;"><span class="vi">SERI</span></th>
-                <th style="width: 15%;"><span class="vi">Đơn vị tính</span><span class="en">Unit</span></th>
-              </tr>
+              </tr>              
             </thead>
             <tbody>
               ${trHtml}
               <tr>
-                 <td colspan="3" style="text-align: center; font-weight: bold; background: #fafafa;">Total</td>
+                 <td colspan="4" style="text-align: center; font-weight: bold; background: #fafafa;">Total</td>
                  <td style="font-weight: bold;">${Number(totalQty)}</td>
                  <td style="background: #fafafa;"></td>
               </tr>
@@ -722,11 +805,13 @@ const Transactions = () => {
 
           <table class="sign-table">
             <tr>
-              <th><span class="vi">Người lập</span><span class="en">(Designer)</span></th>
-              <th><span class="vi">Người kiểm tra</span><span class="en">(Checker)</span></th>
-              <th><span class="vi">Phê Duyệt</span><span class="en">Approved by</span></th>
+              <th><span class="vi">DESIGNER</span><span class="en">(Người lập)</span></th>
+              <th><span class="vi">CHECKER 01</span><span class="en">(Part Leader)</span></th>
+              <th><span class="vi">CHECKER 02</span><span class="en">(Team Leader)</span></th>
+              <th><span class="vi">APPROVAL</span><span class="en">(FSE)</span></th>
             </tr>
             <tr>
+              <td></td>
               <td></td>
               <td></td>
               <td></td>
@@ -744,9 +829,7 @@ const Transactions = () => {
             </tr>
           </table>
 
-          <div style="position: fixed; bottom: 10mm; left: 10mm; font-size: 10px; color: #333; font-family: 'Times New Roman', serif;">
-            Mã biên bản (Report ID): <b>${log.batch_code || '---'}</b>
-          </div>
+         
           <script>
             window.onload = function() {
               setTimeout(() => {
@@ -847,15 +930,15 @@ const Transactions = () => {
 
                     <div class="footer-section">
                         <div class="time-container">
-                            <div class="time-title">Ngày giờ mang vào<br/><i>(Time check- in)</i></div>
+                            <div class="time-title">Ngày mang vào<br/><i>(Date check-in)</i></div>
                             <div class="time-input">
-                                20<span class="time-gap"></span>/<span class="time-gap"></span>/<span class="time-gap"></span>-<span class="time-gap"></span>Giờ<span class="time-gap"></span>Phút
+                                Ngày <span class="time-gap"></span> Tháng <span class="time-gap"></span> Năm 20<span class="time-gap"></span>
                             </div>
                         </div>
                         <div class="time-container">
-                            <div class="time-title">Ngày giờ mang ra<br/><i>(Time check-out)</i></div>
+                            <div class="time-title">Ngày mang ra<br/><i>(Date check-out)</i></div>
                             <div class="time-input">
-                                20<span class="time-gap"></span>/<span class="time-gap"></span>/<span class="time-gap"></span>-<span class="time-gap"></span>Giờ<span class="time-gap"></span>Phút
+                                Ngày <span class="time-gap"></span> Tháng <span class="time-gap"></span> Năm 20<span class="time-gap"></span>
                             </div>
                         </div>
                     </div>
@@ -1023,14 +1106,16 @@ const Transactions = () => {
                 department: log.department,
                 notes: log.notes,
                 items_count: 1,
-                evidence_delivery_url: log.evidence_delivery_url,
-                evidence_gatepass_url: log.evidence_gatepass_url,
+                evidence_files: log.evidence_files || [],
+                gate_exit_date: log.gate_exit_date,
                 sample_log: log
             };
         } else {
             acc[key].items_count++;
-            if (!acc[key].evidence_delivery_url && log.evidence_delivery_url) acc[key].evidence_delivery_url = log.evidence_delivery_url;
-            if (!acc[key].evidence_gatepass_url && log.evidence_gatepass_url) acc[key].evidence_gatepass_url = log.evidence_gatepass_url;
+            // Nếu log tiếp theo có evidence_files mà cái cũ chưa có (trường hợp hiếm) thì update
+            if (acc[key].evidence_files.length === 0 && log.evidence_files?.length > 0) {
+                acc[key].evidence_files = log.evidence_files;
+            }
         }
         return acc;
     }, {});
@@ -1166,6 +1251,7 @@ const Transactions = () => {
                             <thead>
                                 <tr>
                                     <th>{t('transaction_date')}</th>
+                                    <th>{t('gate_exit_date') || 'Ngày thực tế'}</th>
                                     <th>{t('batch_code')}</th>
                                     <th>{t('import')}/{t('export')}</th>
                                     <th>{t('handover_info')} ({t('sender')})</th>
@@ -1179,7 +1265,23 @@ const Transactions = () => {
                             <tbody>
                                 {filteredBatches.map(b => (
                                     <tr key={b.batch_code || b.sample_log.id}>
-                                        <td>{new Date(b.transaction_date).toLocaleString('vi-VN')}</td>
+                                        <td>{new Date(b.transaction_date).toLocaleDateString('vi-VN')}</td>
+                                        <td>
+                                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: '130px' }}>
+                                                <span style={{ fontWeight: b.gate_exit_date ? 'bold' : 'normal', color: b.gate_exit_date ? '#1e293b' : '#94a3b8' }}>
+                                                    {b.gate_exit_date ? new Date(b.gate_exit_date).toLocaleDateString('vi-VN') : '---'}
+                                                </span>
+                                                <div style={{ position: 'relative', width: '24px', height: '24px', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#f1f5f9', borderRadius: '4px', cursor: 'pointer' }}>
+                                                    <Calendar size={14} color="#64748b" />
+                                                    <input
+                                                        type="date"
+                                                        style={{ position: 'absolute', opacity: 0, width: '100%', height: '100%', cursor: 'pointer' }}
+                                                        value={b.gate_exit_date ? b.gate_exit_date.split('T')[0] : ''}
+                                                        onChange={e => handleUpdateExitDate(b.batch_code, e.target.value)}
+                                                    />
+                                                </div>
+                                            </div>
+                                        </td>
                                         <td>
                                             {b.batch_code ? (
                                                 <strong
@@ -1205,29 +1307,54 @@ const Transactions = () => {
                                         <td>{b.purpose || '---'}</td>
                                         <td><span className="badge" style={{ background: '#f1f5f9', color: '#475569' }}>{b.items_count} {t('items_count')}</span></td>
                                         <td style={{ textAlign: 'center' }}>
-                                            <div style={{ display: 'flex', gap: '8px', justifyContent: 'center', alignItems: 'center' }}>
-                                                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '2px' }}>
-                                                    <span style={{ fontSize: '9px', color: '#64748b' }}>Handover</span>
-                                                    {b.evidence_delivery_url ? (
-                                                        <a href={b.evidence_delivery_url} target="_blank" rel="noreferrer" title="Xem ảnh Biên bản" style={{ fontSize: '1.2rem', textDecoration: 'none' }}>📄✅</a>
-                                                    ) : (
-                                                        <label style={{ cursor: 'pointer', fontSize: '1.2rem' }} title="Upload ảnh Biên bản">
-                                                            📷
+                                            <div style={{ display: 'flex', gap: '15px', justifyContent: 'center', alignItems: 'center' }}>
+                                                {/* Handover Evidence */}
+                                                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px' }}>
+                                                    <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                                                        <span style={{ fontSize: '10px', fontWeight: 'bold', color: '#64748b' }}>BIÊN BẢN</span>
+                                                        {b.evidence_files.some(f => f.evidence_type === 'delivery') && <CheckCircle size={10} color="#10b981" />}
+                                                    </div>
+                                                    <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', justifyContent: 'center', maxWidth: '100px' }}>
+                                                        {b.evidence_files.filter(f => f.evidence_type === 'delivery').map((file, idx) => (
+                                                            <button
+                                                                key={idx}
+                                                                onClick={() => setSelectedEvidence(file)}
+                                                                style={{ border: 'none', background: '#e0e7ff', color: '#4338ca', padding: '4px', borderRadius: '4px', cursor: 'pointer', display: 'flex' }}
+                                                                title={`Xem ảnh ${idx + 1}`}
+                                                            >
+                                                                <FileText size={16} />
+                                                            </button>
+                                                        ))}
+                                                        <label style={{ cursor: 'pointer', background: '#f1f5f9', width: '24px', height: '24px', borderRadius: '4px', display: 'flex', alignItems: 'center', justifyContent: 'center', border: '1px dashed #cbd5e1' }} title="Thêm ảnh Biên bản">
+                                                            <Plus size={14} color="#64748b" />
                                                             <input type="file" style={{ display: 'none' }} onChange={e => handleUploadEvidence(b.batch_code, 'delivery', e.target.files[0])} />
                                                         </label>
-                                                    )}
+                                                    </div>
                                                 </div>
+
+                                                {/* GatePass Evidence (Only for Export) */}
                                                 {b.type === 'Export' && (
-                                                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '2px' }}>
-                                                        <span style={{ fontSize: '9px', color: '#64748b' }}>GatePass</span>
-                                                        {b.evidence_gatepass_url ? (
-                                                            <a href={b.evidence_gatepass_url} target="_blank" rel="noreferrer" title="Xem ảnh Giấy ra cổng" style={{ fontSize: '1.2rem', textDecoration: 'none' }}>🚚✅</a>
-                                                        ) : (
-                                                            <label style={{ cursor: 'pointer', fontSize: '1.2rem' }} title="Upload ảnh Giấy ra cổng">
-                                                                📷
+                                                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px' }}>
+                                                        <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                                                            <span style={{ fontSize: '10px', fontWeight: 'bold', color: '#64748b' }}>RA CỔNG</span>
+                                                            {b.evidence_files.some(f => f.evidence_type === 'gatepass') && <CheckCircle size={10} color="#10b981" />}
+                                                        </div>
+                                                        <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', justifyContent: 'center', maxWidth: '100px' }}>
+                                                            {b.evidence_files.filter(f => f.evidence_type === 'gatepass').map((file, idx) => (
+                                                                <button
+                                                                    key={idx}
+                                                                    onClick={() => setSelectedEvidence(file)}
+                                                                    style={{ border: 'none', background: '#fef3c7', color: '#b45309', padding: '4px', borderRadius: '4px', cursor: 'pointer', display: 'flex' }}
+                                                                    title={`Xem ảnh ${idx + 1}`}
+                                                                >
+                                                                    <Truck size={16} />
+                                                                </button>
+                                                            ))}
+                                                            <label style={{ cursor: 'pointer', background: '#f1f5f9', width: '24px', height: '24px', borderRadius: '4px', display: 'flex', alignItems: 'center', justifyContent: 'center', border: '1px dashed #cbd5e1' }} title="Thêm ảnh Giấy ra cổng">
+                                                                <Plus size={14} color="#64748b" />
                                                                 <input type="file" style={{ display: 'none' }} onChange={e => handleUploadEvidence(b.batch_code, 'gatepass', e.target.files[0])} />
                                                             </label>
-                                                        )}
+                                                        </div>
                                                     </div>
                                                 )}
                                             </div>
@@ -1434,9 +1561,17 @@ const Transactions = () => {
                                         className="input-field"
                                         style={{ flex: 1, padding: '1rem', fontSize: '1.2rem', borderColor: '#3b82f6', borderWidth: '2px' }}
                                     />
-                                    <button type="button" className="btn" onClick={() => setScanning(!scanning)} style={{ backgroundColor: scanning ? '#ef4444' : '#1e293b', color: 'white', padding: '0 1rem' }}>
+                                    <button type="button" className="btn" onClick={handleCameraButtonClick} style={{ backgroundColor: scanning ? '#ef4444' : '#1e293b', color: 'white', padding: '0 1rem' }}>
                                         <Camera size={24} />
                                     </button>
+                                    <input
+                                        ref={captureInputRef}
+                                        type="file"
+                                        accept="image/*"
+                                        capture="environment"
+                                        style={{ display: 'none' }}
+                                        onChange={handleCapturedScan}
+                                    />
                                 </div>
                                 <button type="submit" style={{ display: 'none' }}>Scan</button>
                             </form>
@@ -1850,6 +1985,48 @@ const Transactions = () => {
                                 <button type="submit" className="btn btn-primary" style={{ flex: 1, background: '#16a34a' }}>{t('confirm') || 'Xác nhận'}</button>
                             </div>
                         </form>
+                    </div>
+                </div>
+            )}
+            {/* Modal hiển thị ảnh minh chứng và Metadata */}
+            {selectedEvidence && (
+                <div className="modal-overlay" onClick={() => setSelectedEvidence(null)} style={{ zIndex: 1100 }}>
+                    <div className="modal-content" onClick={e => e.stopPropagation()} style={{ maxWidth: '900px', width: '90%', padding: '20px', borderRadius: '16px', display: 'flex', flexDirection: 'column', gap: '15px' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid #e2e8f0', paddingBottom: '10px' }}>
+                            <h3 style={{ margin: 0, color: '#1e293b' }}>
+                                {selectedEvidence.evidence_type === 'delivery' ? 'Ảnh Biên bản bàn giao' : 'Ảnh Giấy ra cổng'}
+                            </h3>
+                            <button className="btn" onClick={() => setSelectedEvidence(null)} style={{ border: 'none', background: 'transparent' }}><X size={24} /></button>
+                        </div>
+
+                        <div style={{ position: 'relative', background: '#f1f5f9', borderRadius: '8px', overflow: 'hidden', minHeight: '300px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                            <img
+                                src={selectedEvidence.url}
+                                alt="Evidence"
+                                style={{ maxWidth: '100%', maxHeight: '70vh', objectFit: 'contain' }}
+                            />
+                        </div>
+
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '20px', padding: '10px', background: '#f8fafc', borderRadius: '8px', border: '1px solid #e2e8f0' }}>
+                            <div>
+                                <div style={{ fontSize: '0.8rem', color: '#64748b', fontWeight: 'bold', textTransform: 'uppercase' }}>Người upload (Uploader)</div>
+                                <div style={{ fontSize: '1rem', fontWeight: 'bold', color: '#1e293b', display: 'flex', alignItems: 'center', gap: '8px', marginTop: '4px' }}>
+                                    <User size={18} color="#6366f1" /> {selectedEvidence.uploader_name || 'N/A'}
+                                </div>
+                            </div>
+                            <div>
+                                <div style={{ fontSize: '0.8rem', color: '#64748b', fontWeight: 'bold', textTransform: 'uppercase' }}>Thời gian upload (Time)</div>
+                                <div style={{ fontSize: '1rem', fontWeight: 'bold', color: '#1e293b', display: 'flex', alignItems: 'center', gap: '8px', marginTop: '4px' }}>
+                                    <ClipboardList size={18} color="#10b981" /> {new Date(selectedEvidence.uploaded_at).toLocaleString('vi-VN')}
+                                </div>
+                            </div>
+                        </div>
+
+                        <div style={{ display: 'flex', justifyContent: 'center', gap: '10px' }}>
+                            <a href={selectedEvidence.url} download className="btn btn-primary" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                <Download size={18} /> Tải ảnh về
+                            </a>
+                        </div>
                     </div>
                 </div>
             )}

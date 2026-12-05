@@ -7,8 +7,11 @@ import { useLanguage } from '../context/LanguageContext';
 const Calibrations = () => {
     const { t, lang } = useLanguage();
     const [data, setData] = useState([]);
+    const [inProgressData, setInProgressData] = useState([]);
     const [activeTab, setActiveTab] = useState('all');
     const [daysThreshold, setDaysThreshold] = useState(30);
+    const [currentPage, setCurrentPage] = useState(1);
+    const pageSize = 20;
 
     // Modal states
     const [showHistoryModal, setShowHistoryModal] = useState(false);
@@ -55,9 +58,13 @@ const Calibrations = () => {
 
     const fetchData = async () => {
         try {
-            const res = await axios.get(`/api/equipment`);
+            const [res, inProgressRes] = await Promise.all([
+                axios.get(`/api/equipment`),
+                axios.get(`/api/calibrations/in-progress`)
+            ]);
             // Lấy tất cả thiết bị có đánh dấu cần hiệu chuẩn
             setData(res.data.filter(e => e.is_calibrated));
+            setInProgressData(inProgressRes.data);
         } catch (e) {
             console.error("Error fetching data:", e);
         }
@@ -67,14 +74,16 @@ const Calibrations = () => {
         fetchData();
     }, []);
 
-    const filteredItems = data.filter(item => {
+    const filteredItems = (activeTab === 'inProgress' ? inProgressData : data).filter(item => {
         // Tab filtering
         const nextDate = item.expiry_date ? new Date(item.expiry_date) : null;
         const today = new Date();
         today.setHours(0, 0, 0, 0);
 
         let matchesTab = true;
-        if (activeTab === 'overdue') {
+        if (activeTab === 'inProgress') {
+            matchesTab = true;
+        } else if (activeTab === 'overdue') {
             matchesTab = nextDate && nextDate < today && item.is_at_hse === 1 && (item.status === 'OK' || item.status === 'Available' || item.status === 'In Use');
         } else if (activeTab === 'upcoming') {
             if (!nextDate) matchesTab = false;
@@ -90,6 +99,7 @@ const Calibrations = () => {
         const matchesSearch = searchTerm === '' ||
             item.code?.toUpperCase().includes(searchUpper) ||
             item.name?.toUpperCase().includes(searchUpper) ||
+            item.part_no?.toUpperCase().includes(searchUpper) ||
             item.serial_no?.toUpperCase().includes(searchUpper);
 
         return matchesTab && matchesSearch;
@@ -168,9 +178,11 @@ const Calibrations = () => {
         const csvData = filteredItems.map(item => ({
             'Mã Thiết Bị': item.code,
             'Tên Thiết Bị': item.name,
+            'Part No': item.part_no || '',
+            'Serial Number': item.serial_no || '',
             'Ngày hiệu chuẩn gần nhất': item.last_calibration ? new Date(item.last_calibration).toLocaleDateString('vi-VN') : '',
             'Ngày hiệu chuẩn tiếp theo': item.expiry_date ? new Date(item.expiry_date).toLocaleDateString('vi-VN') : '',
-            'Trạng Thái': item.status || 'OK'
+            'Trạng Thái': normalizeEquipmentStatus(item.status)
         }));
 
         const csv = Papa.unparse(csvData);
@@ -217,6 +229,29 @@ const Calibrations = () => {
 
     const dateLocale = lang === 'vi' ? 'vi-VN' : (lang === 'ko' ? 'ko-KR' : 'en-US');
 
+    const totalRows = viewMode === 'schedule' ? filteredItems.length : filteredLogs.length;
+    const totalPages = Math.max(1, Math.ceil(totalRows / pageSize));
+    const safeCurrentPage = Math.min(currentPage, totalPages);
+    const pageStart = (safeCurrentPage - 1) * pageSize;
+    const paginatedItems = filteredItems.slice(pageStart, pageStart + pageSize);
+    const paginatedLogs = filteredLogs.slice(pageStart, pageStart + pageSize);
+
+    useEffect(() => {
+        setCurrentPage(1);
+    }, [activeTab, searchTerm, daysThreshold, viewMode, logDate]);
+
+    useEffect(() => {
+        if (currentPage > totalPages) {
+            setCurrentPage(totalPages);
+        }
+    }, [currentPage, totalPages]);
+
+    const normalizeEquipmentStatus = (status) => {
+        if (status === 'Maintenance') return 'NG';
+        if (status === 'Available' || status === 'In Use') return 'OK';
+        return status || 'OK';
+    };
+
     const upcomingCount = data.filter(item => {
         if (!item.expiry_date) return false;
         const nextDate = new Date(item.expiry_date);
@@ -234,6 +269,7 @@ const Calibrations = () => {
         today.setHours(0, 0, 0, 0);
         return nextDate < today && item.is_at_hse === 1 && (item.status === 'OK' || item.status === 'Available' || item.status === 'In Use');
     }).length;
+    const inProgressCount = inProgressData.length;
 
     return (
         <div className="fade-in">
@@ -278,6 +314,9 @@ const Calibrations = () => {
                         </button>
                         <button onClick={() => setActiveTab('overdue')} style={{ flex: 1, border: 'none', background: activeTab === 'overdue' ? '#ef4444' : 'transparent', color: activeTab === 'overdue' ? 'white' : '#64748b', borderRadius: '10px', cursor: 'pointer', fontSize: '0.9rem', fontWeight: '800', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.6rem', padding: '0.75rem', transition: 'all 0.2s' }}>
                             {t('overdue')} <span style={{ background: activeTab === 'overdue' ? 'rgba(255,255,255,0.2)' : '#cbd5e1', color: activeTab === 'overdue' ? 'white' : 'white', padding: '0.15rem 0.5rem', borderRadius: '6px', fontSize: '0.75rem' }}>{overdueCount}</span>
+                        </button>
+                        <button onClick={() => setActiveTab('inProgress')} style={{ flex: 1, border: 'none', background: activeTab === 'inProgress' ? '#f59e0b' : 'transparent', color: activeTab === 'inProgress' ? 'white' : '#64748b', borderRadius: '10px', cursor: 'pointer', fontSize: '0.9rem', fontWeight: '800', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.6rem', padding: '0.75rem', transition: 'all 0.2s' }}>
+                            {lang === 'vi' ? 'Đang hiệu chuẩn' : 'In Calibration'} <span style={{ background: activeTab === 'inProgress' ? 'rgba(255,255,255,0.2)' : '#cbd5e1', color: 'white', padding: '0.15rem 0.5rem', borderRadius: '6px', fontSize: '0.75rem' }}>{inProgressCount}</span>
                         </button>
                     </div>
 
@@ -355,7 +394,9 @@ const Calibrations = () => {
                                     <th style={{ width: '40px', paddingLeft: '1.25rem' }}>
                                         <input type="checkbox" checked={selectedIds.length === filteredItems.length && filteredItems.length > 0} onChange={toggleSelectAll} style={{ width: '16px', height: '16px' }} />
                                     </th>
-                                    <th style={{ padding: '1rem' }}>{t('equipment_identity')}</th>
+                                    <th style={{ width: '64px' }}>STT</th>
+                                    <th style={{ padding: '1rem' }}>{t('eq_code')}</th>
+                                    <th>{t('eq_name')}</th>
                                     <th>{lang === 'vi' ? 'Số Serial (S/N)' : 'Serial No.'}</th>
                                     <th>{t('last_calibration')}</th>
                                     <th>{t('next_calibration')}</th>
@@ -364,6 +405,7 @@ const Calibrations = () => {
                                 </>
                             ) : (
                                 <>
+                                    <th style={{ width: '64px', paddingLeft: '1.25rem' }}>STT</th>
                                     <th style={{ padding: '1rem', paddingLeft: '1.25rem' }}>{t('equipment_identity')}</th>
                                     <th>{lang === 'vi' ? 'Kết quả' : 'Result'}</th>
                                     <th>{lang === 'vi' ? 'Người thực hiện' : 'Technician'}</th>
@@ -376,16 +418,24 @@ const Calibrations = () => {
                     </thead>
                     <tbody>
                         {viewMode === 'schedule' ? (
-                            filteredItems.length > 0 ? filteredItems.map(item => {
+                            paginatedItems.length > 0 ? paginatedItems.map((item, index) => {
                                 const isOverdue = item.expiry_date && new Date(item.expiry_date) < new Date().setHours(0, 0, 0, 0);
                                 return (
                                     <tr key={item.id} style={{ borderBottom: '1px solid #f1f5f9', background: isOverdue ? '#fff1f2' : (selectedIds.includes(item.id) ? '#eff6ff' : 'transparent') }}>
                                         <td style={{ paddingLeft: '1.25rem' }}>
                                             <input type="checkbox" checked={selectedIds.includes(item.id)} onChange={() => toggleSelect(item.id)} style={{ width: '16px', height: '16px' }} />
                                         </td>
+                                        <td style={{ color: '#64748b', fontWeight: '700' }}>{pageStart + index + 1}</td>
                                         <td style={{ padding: '1rem' }}>
                                             <div style={{ fontWeight: '800', color: '#1e293b' }}>{item.code}</div>
-                                            <div style={{ fontSize: '0.85rem', color: '#64748b' }}>{item.name}</div>
+                                            {activeTab === 'inProgress' && (
+                                                <div style={{ marginTop: '0.25rem', color: '#b45309', fontSize: '0.75rem', fontWeight: '700' }}>
+                                                    {item.calibration_batch_code || '---'} - {item.calibration_sent_date ? new Date(item.calibration_sent_date).toLocaleDateString(dateLocale) : '---'}
+                                                </div>
+                                            )}
+                                        </td>
+                                        <td>
+                                            <div style={{ fontSize: '0.9rem', color: '#475569', fontWeight: '600' }}>{item.name}</div>
                                         </td>
                                         <td>
                                             <span style={{ fontSize: '0.9rem', color: '#475569', background: '#f1f5f9', padding: '0.2rem 0.5rem', borderRadius: '4px', border: '1px solid #e2e8f0' }}>
@@ -400,10 +450,8 @@ const Calibrations = () => {
                                             </span>
                                         </td>
                                         <td>
-                                            <span className={`badge status-${item.status ? item.status.toLowerCase().replace(' ', '-') : 'available'}`}>
-                                                {item.status === 'Available' ? t('available') :
-                                                    item.status === 'In Use' ? t('in_use') :
-                                                        item.status === 'Maintenance' ? t('maintenance') : (item.status || t('available'))}
+                                            <span className={`badge status-${normalizeEquipmentStatus(item.status).toLowerCase()}`}>
+                                                {normalizeEquipmentStatus(item.status)}
                                             </span>
                                         </td>
                                         <td style={{ textAlign: 'right', paddingRight: '1.25rem' }}>
@@ -420,15 +468,16 @@ const Calibrations = () => {
                                 );
                             }) : (
                                 <tr>
-                                    <td colSpan="7" style={{ textAlign: 'center', padding: '3rem', color: '#94a3b8' }}>
+                                    <td colSpan="9" style={{ textAlign: 'center', padding: '3rem', color: '#94a3b8' }}>
                                         <FileText size={48} style={{ opacity: 0.2, marginBottom: '1rem' }} /><br />
                                         {activeTab === 'overdue' ? 'Không có thiết bị quá hạn 👏' : t('no_calibrations')}
                                     </td>
                                 </tr>
                             )
                         ) : (
-                            filteredLogs.length > 0 ? filteredLogs.map(log => (
+                            paginatedLogs.length > 0 ? paginatedLogs.map((log, index) => (
                                 <tr key={log.id} style={{ borderBottom: '1px solid #f1f5f9' }}>
+                                    <td style={{ paddingLeft: '1.25rem', color: '#64748b', fontWeight: '700' }}>{pageStart + index + 1}</td>
                                     <td style={{ padding: '1rem', paddingLeft: '1.25rem' }}>
                                         <div style={{ fontWeight: '800', color: '#1e293b' }}>{log.equipment_code}</div>
                                         <div style={{ fontSize: '0.85rem', color: '#64748b' }}>{log.equipment_name}</div>
@@ -453,7 +502,7 @@ const Calibrations = () => {
                                 </tr>
                             )) : (
                                 <tr>
-                                    <td colSpan="6" style={{ textAlign: 'center', padding: '3rem', color: '#94a3b8' }}>
+                                    <td colSpan="7" style={{ textAlign: 'center', padding: '3rem', color: '#94a3b8' }}>
                                         <FileText size={48} style={{ opacity: 0.2, marginBottom: '1rem' }} /><br />
                                         {lang === 'vi' ? `Không có thiết bị nào được hiệu chuẩn vào ngày ${new Date(logDate).toLocaleDateString('vi-VN')}` : `No equipment calibrated on ${new Date(logDate).toLocaleDateString()}`}
                                     </td>
@@ -462,6 +511,36 @@ const Calibrations = () => {
                         )}
                     </tbody>
                 </table>
+                {totalRows > pageSize && (
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem', paddingTop: '1rem', borderTop: '1px solid #f1f5f9', marginTop: '1rem' }}>
+                        <div style={{ color: '#64748b', fontSize: '0.9rem' }}>
+                            {lang === 'vi'
+                                ? `Hiển thị ${pageStart + 1}-${Math.min(pageStart + pageSize, totalRows)} / ${totalRows}`
+                                : `Showing ${pageStart + 1}-${Math.min(pageStart + pageSize, totalRows)} of ${totalRows}`}
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                            <button
+                                className="btn"
+                                disabled={safeCurrentPage === 1}
+                                onClick={() => setCurrentPage(prev => Math.max(1, prev - 1))}
+                                style={{ padding: '0.45rem 0.75rem', border: '1px solid #e2e8f0', opacity: safeCurrentPage === 1 ? 0.5 : 1 }}
+                            >
+                                {lang === 'vi' ? 'Trước' : 'Prev'}
+                            </button>
+                            <span style={{ color: '#1e293b', fontWeight: '700', minWidth: '86px', textAlign: 'center' }}>
+                                {safeCurrentPage} / {totalPages}
+                            </span>
+                            <button
+                                className="btn"
+                                disabled={safeCurrentPage === totalPages}
+                                onClick={() => setCurrentPage(prev => Math.min(totalPages, prev + 1))}
+                                style={{ padding: '0.45rem 0.75rem', border: '1px solid #e2e8f0', opacity: safeCurrentPage === totalPages ? 0.5 : 1 }}
+                            >
+                                {lang === 'vi' ? 'Sau' : 'Next'}
+                            </button>
+                        </div>
+                    </div>
+                )}
             </div>
 
             {/* Modal Lịch sử */}
@@ -636,6 +715,8 @@ const Calibrations = () => {
           font-size: 0.75rem;
           font-weight: 600;
         }
+        .status-ok { background: #dcfce7; color: #166534; }
+        .status-ng { background: #fee2e2; color: #991b1b; }
         .status-available { background: #dcfce7; color: #166534; }
         .status-in-use { background: #dbeafe; color: #1e40af; }
         .status-maintenance { background: #fef3c7; color: #92400e; }

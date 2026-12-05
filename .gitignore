@@ -23,3 +23,6 @@ yarn-error.log*
 # Uploads
 server/uploads/*
 !server/uploads/.gitkeep
+
+# graphify knowledge graph output
+graphify-out/
